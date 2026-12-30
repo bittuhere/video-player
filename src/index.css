@@ -1,7 +1,17 @@
 @import "tailwindcss";
 
+/* Self-hosted Inter variable font (public/fonts) — no runtime font downloads,
+   works offline and from any sub-path. License: public/fonts/Inter-LICENSE.txt */
+@font-face {
+  font-family: "Inter";
+  src: url("../fonts/inter-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme {
-  --font-sans: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Inter", ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --color-brand: #e11d48;
   --color-brand-dark: #be123c;
   --color-surface: #101013;

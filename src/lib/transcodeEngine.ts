@@ -9,6 +9,7 @@ import {
   UrlSource,
 } from 'mediabunny';
 import type { TranscodeMode } from './types';
+import { pickPreferredAudio, pickPrimaryVideo } from './trackPrefs';
 
 export class UnsupportedMimeError extends Error {
   mime: string;
@@ -24,6 +25,7 @@ export interface TranscodeCallbacks {
   onProgress?: (processedInputTime: number, fraction: number) => void;
   onError?: (err: Error) => void;
   onComplete?: () => void;
+  onTracksChosen?: (info: { audioNumber?: number; audioLabel?: string; videoNumber?: number }) => void;
 }
 
 export interface TranscodeStartOptions {
@@ -31,8 +33,10 @@ export interface TranscodeStartOptions {
   mode: TranscodeMode;
   /** Max output height when re-encoding to H.264. 0 = original. */
   maxHeight: number;
-  /** Mediabunny track number of the audio track to use; undefined = primary. */
+  /** Mediabunny track number of the audio track to use; undefined = preferred language below. */
   audioTrackNumber?: number;
+  /** Preferred audio language code ('hi' default, 'primary' = file's main track). */
+  preferredAudioLang?: string;
   durationSec?: number;
 }
 
@@ -126,7 +130,7 @@ export class TranscodeEngine {
     let moofData: Uint8Array | null = null;
     const format = new Mp4OutputFormat({
       fastStart: 'fragmented',
-      minimumFragmentDuration: 2,
+      minimumFragmentDuration: 1,
       onFtyp: (data) => { ftypData = Uint8Array.from(data); },
       onMoov: (data) => {
         if (!ftypData) return;
@@ -143,17 +147,49 @@ export class TranscodeEngine {
     });
     const output = new Output({ format, target: new NullTarget() });
 
-    // Decide the audio track up front (Mediabunny track number).
+    // Decide the real video track (skip mjpeg cover art) and the audio
+    // track up front: preferred language first (Hindi by default), falling
+    // back to the file's primary audio track.
     let audioTrackNumber = opts.audioTrackNumber;
-    if (audioTrackNumber === undefined) {
-      try {
-        const primary = await input.getPrimaryAudioTrack();
+    let audioLabel: string | undefined;
+    let primaryVideoNumber: number | undefined;
+    try {
+      const vTracks = await input.getVideoTracks();
+      const vInfos = await Promise.all(vTracks.map(async (t) => ({
+        number: t.number,
+        codec: await t.getCodec().catch(() => null),
+        width: await t.getCodedWidth().catch(() => 0),
+        height: await t.getCodedHeight().catch(() => 0),
+        name: await t.getName().catch(() => null),
+        bitrate: await t.getAverageBitrate().catch(() => null),
+      })));
+      primaryVideoNumber = pickPrimaryVideo(vInfos)?.number;
+    } catch { /* leave undefined */ }
+    try {
+      const aTracks = await input.getAudioTracks();
+      const aInfos = await Promise.all(aTracks.map(async (t) => ({
+        number: t.number,
+        language: await t.getLanguageCode().catch(() => null),
+        name: await t.getName().catch(() => null),
+        codec: await t.getCodec().catch(() => null),
+      })));
+      if (audioTrackNumber === undefined) {
+        const chosen = pickPreferredAudio(aInfos, opts.preferredAudioLang ?? 'hi');
+        if (chosen) audioTrackNumber = chosen.number;
+      }
+      if (audioTrackNumber === undefined) {
+        const primary = await input.getPrimaryAudioTrack().catch(() => null);
         audioTrackNumber = primary?.number;
-      } catch { /* leave undefined */ }
-    }
+      }
+      const chosenInfo = aInfos.find((a) => a.number === audioTrackNumber);
+      if (chosenInfo) {
+        audioLabel = `${chosenInfo.name ?? `Track ${chosenInfo.number}`} (${chosenInfo.language ?? 'und'}${chosenInfo.codec ? ` · ${chosenInfo.codec.toUpperCase()}` : ''})`;
+      }
+    } catch { /* leave undefined */ }
 
     const duration = opts.durationSec && opts.durationSec > 0 ? opts.durationSec : undefined;
 
+    const mseOpusInMp4 = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/mp4; codecs="opus"');
     const conversion = await Conversion.init({
       input,
       output,
@@ -161,8 +197,13 @@ export class TranscodeEngine {
       showWarnings: false,
       trim: opts.startAt > 0.05 ? { start: opts.startAt } : undefined,
       video: async (track) => {
+        // Only the real video track — drop cover-art (mjpeg) and any extras,
+        // which would otherwise create unplayable multi-video MP4 output.
+        if (primaryVideoNumber !== undefined && track.number !== primaryVideoNumber) {
+          return { discard: true };
+        }
         const codec = await track.getCodec().catch(() => null);
-        if (opts.mode === 'remux' && (codec === 'avc' || codec === 'hevc')) {
+        if (opts.mode === 'remux' && (codec === 'avc' || codec === 'hevc' || codec === 'av1')) {
           // Packet copy — zero re-encode cost, original quality.
           return { codec };
         }
@@ -188,8 +229,14 @@ export class TranscodeEngine {
           keyFrameInterval: 2,
         };
       },
-      audio: (track) => {
+      audio: async (track) => {
         if (audioTrackNumber !== undefined && track.number !== audioTrackNumber) return { discard: true };
+        const codec = await track.getCodec().catch(() => null);
+        // Packet-copy whenever Chrome's MSE can carry the codec in MP4
+        // (AAC everywhere; Opus on Chrome) — instant audio, no decode
+        // cost. Otherwise decode + re-encode to AAC (universal).
+        if (codec === 'aac') return { codec: 'aac' };
+        if (codec === 'opus' && mseOpusInMp4) return { codec: 'opus' };
         return { codec: 'aac' as const };
       },
     });
@@ -214,6 +261,7 @@ export class TranscodeEngine {
         .join('; ');
       throw new Error(`Your browser cannot decode the video track.${reasons ? ` (${reasons})` : ''}`);
     }
+    this.callbacks.onTracksChosen?.({ audioNumber: audioTrackNumber, audioLabel, videoNumber: primaryVideoNumber });
 
     conversion.onProgress = (_progress, processedTime) => {
       // Mediabunny reports input time; with trim it is absolute input time.

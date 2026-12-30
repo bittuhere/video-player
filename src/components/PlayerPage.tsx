@@ -65,6 +65,7 @@ export default function PlayerPage({ file, siblings, sidecars, onBack, onPlayFil
   };
 
   const upNext = siblings.filter((s) => s.key !== file.key);
+  const embeddedSubCount = info?.subtitles.length ?? 0;
   const ext = extOf(file.name).toUpperCase();
 
   return (
@@ -166,8 +167,18 @@ export default function PlayerPage({ file, siblings, sidecars, onBack, onPlayFil
           </p>
           {matchedSidecars.length === 0 && file.source === 'drive' && (
             <p className="mt-3 text-xs leading-relaxed text-zinc-500">
-              Tip: no matching subtitles found. For sidecar subtitles, upload a file with the same base name next to the video
-              (e.g. <span className="text-zinc-300">Movie.2024.mkv</span> + <span className="text-zinc-300">Movie.2024.en.srt</span>). SRT, WebVTT and ASS are supported.
+              {embeddedSubCount > 0 ? (
+                <>
+                  This file contains {embeddedSubCount} embedded subtitle track(s). Browsers can't render embedded ASS in the
+                  compatibility player, so for subtitles in every mode (with your chosen styling), add a same-named sidecar next to
+                  the video in Drive (e.g. <span className="text-zinc-300">Movie.2024.en.srt</span>). SRT, WebVTT and ASS sidecars are supported.
+                </>
+              ) : (
+                <>
+                  Tip: no matching subtitles found. For sidecar subtitles, upload a file with the same base name next to the video
+                  (e.g. <span className="text-zinc-300">Movie.2024.mkv</span> + <span className="text-zinc-300">Movie.2024.en.srt</span>). SRT, WebVTT and ASS are supported.
+                </>
+              )}
             </p>
           )}
         </div>

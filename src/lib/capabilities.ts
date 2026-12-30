@@ -15,6 +15,20 @@ export interface Capabilities {
   encodeAvc: boolean;
   nativeMatroska: string; // 'probably' | 'maybe' | ''
   nativeHevcInMp4: string;
+  nativeAv1InMp4: string;
+}
+
+let cachedCaps: Promise<Capabilities> | null = null;
+
+/** Cached capability probe — safe to call repeatedly (one detection per session). */
+export function getCapabilities(): Promise<Capabilities> {
+  if (!cachedCaps) {
+    cachedCaps = detectCapabilities().catch((e) => {
+      cachedCaps = null;
+      throw e;
+    });
+  }
+  return cachedCaps;
 }
 
 function mseSupported(mime: string): boolean {
@@ -102,6 +116,7 @@ export async function detectCapabilities(): Promise<Capabilities> {
     encodeAvc: encAvc,
     nativeMatroska: canPlay('video/x-matroska'),
     nativeHevcInMp4: canPlay('video/mp4; codecs="hvc1.2.4.L120.B0"'),
+    nativeAv1InMp4: canPlay('video/mp4; codecs="av01.0.15M.08"'),
   };
 }
 

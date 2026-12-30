@@ -157,3 +157,19 @@ src/
 ## License
 
 MIT — see [LICENSE](LICENSE). Your Drive files remain yours; this app never uploads or proxies your media through any third party.
+
+
+## Chrome on Linux & Android (primary target)
+
+Chrome builds vary: some demux Matroska (`.mkv`) natively, some don't, and HEVC support depends on the device. The app probes your exact Chrome (see **Settings -> Browser codec diagnostics**) and picks the fastest route that will work — native Range streaming when supported, otherwise the Compatibility stream started immediately (no failed attempts, no 12s watchdog wait). If a file has multi-language audio and your preferred language is not the default track, Compatibility mode is used automatically so the preferred audio is honoured:
+
+- **H.264 + AAC (`.mkv`)** — packet-copy remux to fragmented MP4. Instant start, original quality, minimal data.
+- **AV1 + AAC (`.mkv`)** — packet-copy remux (Chrome decodes AV1 in software/hardware).
+- **HEVC 10-bit + Opus (`.mkv`)** — packet-copy remux when the device exposes an HEVC decoder to MSE (most Android phones do; on Linux it depends on the Chrome build/hardware). Otherwise the app live-decodes and re-encodes to H.264 when a WebCodecs HEVC decoder exists, or shows a clear message instead of a black screen. Check **Settings -> Browser codec diagnostics** on your machine to see exactly which paths your Chrome supports.
+- **Audio** — AAC is copied; Opus is copied when Chrome's MSE supports Opus-in-MP4, otherwise transcoded to AAC automatically. Your preferred audio language (Settings, Hindi first by default) is selected by language tag — including automatically choosing Compatibility mode over native playback when native would ignore it.
+- **Android extras** — lock-screen/notification media controls (Media Session API), screen wake-lock while playing, and picture-in-picture.
+
+
+## Hiding the API key behind a Cloudflare Worker
+
+For a static deployment the browser-side key is protected by HTTP referrer restrictions, but it is still shipped to every visitor. To keep the key **completely server-side**, deploy the worker in [`cloudflare-worker/`](cloudflare-worker/) (free tier), then paste your worker URL into **Settings → Proxy URL**. The app then sends no key at all — see [`cloudflare-worker/README.md`](cloudflare-worker/README.md) for the 5-minute setup.

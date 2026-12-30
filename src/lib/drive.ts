@@ -12,6 +12,19 @@ export const DEFAULT_FOLDER_ID: string =
 /** API key baked in at build time (GitHub secret API_GDRIVE). Empty if not set. */
 export const ENV_API_KEY: string = import.meta.env.VITE_DRIVE_API_KEY?.trim() || '';
 
+/**
+ * Optional reverse-proxy base (e.g. a Cloudflare Worker that holds the API
+ * key server-side — see cloudflare-worker/). When set, all Drive API calls
+ * go to `${proxyBase}/drive/v3/...` and no key is sent from the browser.
+ */
+let proxyBase = '';
+export function configureDriveProxy(url: string | undefined | null): void {
+  proxyBase = (url ?? '').trim().replace(/\/+$/, '');
+}
+function apiBase(): string {
+  return proxyBase ? `${proxyBase}/drive/v3` : 'https://www.googleapis.com/drive/v3';
+}
+
 export class DriveError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -95,7 +108,6 @@ export async function listFolder(
   const term = opts.search?.trim();
   if (term) q += ` and name contains '${esc(term)}'`;
   const params = new URLSearchParams({
-    key: apiKey,
     q,
     fields: FIELDS,
     pageSize: String(opts.pageSize ?? 100),
@@ -104,7 +116,8 @@ export async function listFolder(
     includeItemsFromAllDrives: 'true',
   });
   if (opts.pageToken) params.set('pageToken', opts.pageToken);
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, { signal: opts.signal });
+  if (!proxyBase) params.set('key', apiKey);
+  const res = await fetch(`${apiBase()}/files?${params.toString()}`, { signal: opts.signal });
   if (!res.ok) {
     let msg = '';
     try {
@@ -118,8 +131,9 @@ export async function listFolder(
 }
 
 export async function getFileMeta(apiKey: string, fileId: string): Promise<DriveFileItem> {
-  const params = new URLSearchParams({ key: apiKey, fields: FIELDS, supportsAllDrives: 'true' });
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?${params.toString()}`);
+  const params = new URLSearchParams({ fields: FIELDS, supportsAllDrives: 'true' });
+  if (!proxyBase) params.set('key', apiKey);
+  const res = await fetch(`${apiBase()}/files/${fileId}?${params.toString()}`);
   if (!res.ok) {
     let msg = '';
     try {
@@ -137,7 +151,9 @@ export async function getFileMeta(apiKey: string, fileId: string): Promise<Drive
  * demuxer only fetch the bytes they actually play — no full-file download.
  */
 export function streamUrl(apiKey: string, driveId: string): string {
-  return `https://www.googleapis.com/drive/v3/files/${driveId}?alt=media&key=${encodeURIComponent(apiKey)}&acknowledgeAbuse=true`;
+  return proxyBase
+    ? `${apiBase()}/files/${driveId}?alt=media&acknowledgeAbuse=true`
+    : `https://www.googleapis.com/drive/v3/files/${driveId}?alt=media&key=${encodeURIComponent(apiKey)}&acknowledgeAbuse=true`;
 }
 
 export function webViewUrl(driveId: string): string {

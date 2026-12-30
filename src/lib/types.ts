@@ -49,6 +49,16 @@ export interface AppSettings {
   transcodeMaxHeight: number;
   autoplayNext: boolean;
   ambient: boolean;
+  /** Auto-hide player controls while playing (default off — controls stay put). */
+  controlsAutohide: boolean;
+  /** Preferred audio language code ('hi', 'en', 'ja', or 'primary'). */
+  preferredAudio: string;
+  /** Auto-select English subtitles when available (default), or always off. */
+  defaultSubtitles: 'en' | 'off';
+  /** Library default sort (SortKey from drive.ts, stored as string). */
+  librarySort: string;
+  /** Optional reverse-proxy base URL (Cloudflare Worker) holding the key server-side. */
+  proxyUrl: string;
   subtitles: SubtitlePrefs;
 }
 

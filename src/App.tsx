@@ -122,13 +122,13 @@ export default function App() {
           className="flex items-center gap-2.5 rounded-xl bg-white/5 px-3 py-2.5 text-left ring-1 ring-white/10 transition hover:bg-white/10"
           title="Connection settings"
         >
-          <span className={cx('h-2.5 w-2.5 shrink-0 rounded-full', settings.apiKey ? 'bg-emerald-400' : 'bg-amber-400')} />
+          <span className={cx('h-2.5 w-2.5 shrink-0 rounded-full', (settings.apiKey || settings.proxyUrl) ? 'bg-emerald-400' : 'bg-amber-400')} />
           <span className="hidden min-w-0 lg:block">
             <span className="block truncate text-xs font-semibold text-zinc-100">
-              {settings.apiKey ? 'Drive API connected' : 'No API key yet'}
+              {(settings.apiKey || settings.proxyUrl) ? 'Drive API connected' : 'No API key yet'}
             </span>
             <span className="block truncate text-[11px] text-zinc-500">
-              {settings.apiKey ? 'Tap to change key / folder' : 'Tap to add your free key'}
+              {(settings.apiKey || settings.proxyUrl) ? 'Tap to change key / folder' : 'Tap to add your free key'}
             </span>
           </span>
         </button>

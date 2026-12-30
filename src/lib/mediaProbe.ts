@@ -1,5 +1,18 @@
 import { ALL_FORMATS, Input, UrlSource } from 'mediabunny';
 import type { MediaInfo, MediaTrackInfo } from './types';
+import { fetchEbmlTracks } from './ebmlTracks';
+
+function friendlySubtitleCodec(codecId: string): string {
+  switch (codecId) {
+    case 'S_TEXT/ASS': return 'ASS';
+    case 'S_TEXT/SSA': return 'SSA';
+    case 'S_TEXT/UTF8': return 'SRT';
+    case 'S_TEXT/WEBVTT': return 'WebVTT';
+    case 'S_VOBSUB': return 'VobSub';
+    case 'S_HDMV/PGS': return 'PGS';
+    default: return codecId;
+  }
+}
 import type { InputTrack as MBInputTrack, InputVideoTrack as MBInputVideoTrack } from 'mediabunny';
 
 const cache = new Map<string, Promise<MediaInfo | null>>();
@@ -42,6 +55,25 @@ async function probe(url: string): Promise<MediaInfo | null> {
       } else if (kind === 'subtitle') {
         subtitles.push(info);
       }
+    }
+
+    // Mediabunny doesn't expose subtitle tracks for reading — list them
+    // from the Matroska Tracks header with a tiny EBML range parse instead.
+    if (subtitles.length === 0 && format && (format.includes('Matroska') || format.includes('WebM'))) {
+      try {
+        const ebml = await fetchEbmlTracks(url);
+        for (const t of ebml) {
+          if (t.type !== 17) continue; // 17 = subtitle
+          subtitles.push({
+            number: t.number,
+            kind: 'subtitle',
+            codec: friendlySubtitleCodec(t.codecId),
+            name: t.name,
+            language: t.language && t.language !== 'und' ? t.language : null,
+            bitrate: null,
+          });
+        }
+      } catch { /* non-fatal */ }
     }
 
     let durationSec: number | null = await input.getDurationFromMetadata().catch(() => null);

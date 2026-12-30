@@ -21,8 +21,8 @@ interface LibraryProps {
 }
 
 const SORTS: Array<{ key: SortKey; label: string }> = [
-  { key: 'modified', label: 'Recently modified' },
   { key: 'name', label: 'Name A–Z' },
+  { key: 'modified', label: 'Recently modified' },
   { key: 'size', label: 'Size (largest)' },
   { key: 'created', label: 'Date added' },
 ];
@@ -30,8 +30,10 @@ const SORTS: Array<{ key: SortKey; label: string }> = [
 export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryProps) {
   const settings = useAppStore((s) => s.settings);
   const progress = useAppStore((s) => s.progress);
+  const setSettings = useAppStore((s) => s.setSettings);
   const apiKey = settings.apiKey;
   const rootId = settings.folderId;
+  const hasCreds = Boolean(apiKey || settings.proxyUrl);
 
   const [stack, setStack] = useState<Array<{ id: string; name: string }>>([{ id: rootId, name: 'Library' }]);
   const currentId = stack[stack.length - 1]?.id ?? rootId;
@@ -42,8 +44,9 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
   const [error, setError] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>('modified');
-  const [videosOnly, setVideosOnly] = useState(false);
+  const [sort, setSort] = useState<SortKey>(() =>
+    SORTS.some((s) => s.key === settings.librarySort) ? (settings.librarySort as SortKey) : 'name',
+  );
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [reloadTick, setReloadTick] = useState(0);
   const loadSeq = useRef(0);
@@ -55,16 +58,16 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
 
   // Friendly root folder name.
   useEffect(() => {
-    if (!apiKey) return;
+    if (!hasCreds) return;
     let live = true;
     getFileMeta(apiKey, rootId)
       .then((meta) => { if (live) setStack((s) => s.map((e, i) => (i === 0 ? { ...e, name: meta.name } : e))); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [apiKey, rootId]);
+  }, [apiKey, rootId, settings.proxyUrl]);
 
   useEffect(() => {
-    if (!apiKey) { setLoading(false); setItems([]); return; }
+    if (!hasCreds) { setLoading(false); setItems([]); return; }
     const seq = ++loadSeq.current;
     const ctrl = new AbortController();
     setLoading(true);
@@ -82,10 +85,10 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [apiKey, currentId, search, sort, reloadTick]);
+  }, [apiKey, currentId, search, sort, reloadTick, settings.proxyUrl]);
 
   const loadMore = () => {
-    if (!nextToken || loadingMore || !apiKey) return;
+    if (!nextToken || loadingMore || !hasCreds) return;
     setLoadingMore(true);
     listFolder(apiKey, currentId, { search: search || undefined, sort, pageToken: nextToken })
       .then((r) => {
@@ -111,7 +114,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
 
   const openContinue = (file: PlayableFile) => {
     const basic = () => onPlay(file, [file], []);
-    if (!apiKey || !file.folderId) { basic(); return; }
+    if (!hasCreds || !file.folderId) { basic(); return; }
     listFolder(apiKey, file.folderId, { pageSize: 100 })
       .then((r) => {
         const vids = r.files.filter((i) => !isFolderItem(i) && isVideoItem(i)).map((i) => toPlayable(i, file.folderId));
@@ -186,19 +189,9 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             </button>
           )}
         </label>
-        <button
-          type="button"
-          onClick={() => setVideosOnly((v) => !v)}
-          className={cx(
-            'flex h-10 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 transition',
-            videosOnly ? 'bg-rose-600 text-white ring-rose-500' : 'bg-zinc-900 text-zinc-300 ring-white/10 hover:bg-zinc-800',
-          )}
-        >
-          <Film className="h-4 w-4" /> Videos only
-        </button>
         <select
           value={sort}
-          onChange={(e) => setSort(e.target.value as SortKey)}
+          onChange={(e) => { const v = e.target.value as SortKey; setSort(v); setSettings({ librarySort: v }); }}
           className="h-10 rounded-full bg-zinc-900 px-3 text-sm text-zinc-200 ring-1 ring-white/10 outline-none focus:ring-rose-500"
           aria-label="Sort"
         >
@@ -226,7 +219,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
         </div>
       </div>
 
-      {!apiKey && (
+      {!hasCreds && (
         <div className="mt-6 rounded-3xl bg-zinc-900 p-6 ring-1 ring-white/10 sm:p-8">
           <div className="flex items-start gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-600 text-white">
@@ -236,8 +229,8 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
               <h2 className="text-lg font-bold text-white">Add your free Google Drive API key to start streaming</h2>
               <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-400">
                 This player reads your shared Drive folder with the official Drive API and streams files with HTTP Range —
-                playback starts immediately and only the watched bytes are downloaded. Your key stays in your browser
-                (or, on the deployed site, in the build secret <code className="rounded bg-black/50 px-1 text-rose-300">API_GDRIVE</code>).
+                playback starts immediately and only the watched bytes are downloaded. Your key stays in this
+                browser only.
               </p>
               <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-zinc-300">
                 <li>Open <span className="text-zinc-100">console.cloud.google.com</span> → create/select a project, enable the <b>Google Drive API</b>.</li>
@@ -262,7 +255,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
         </div>
       )}
 
-      {apiKey && error && (
+      {hasCreds && error && (
         <div className="mt-6 flex items-start gap-3 rounded-2xl bg-red-950/60 p-4 ring-1 ring-red-500/30">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
           <div className="min-w-0 flex-1">
@@ -322,10 +315,10 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
         </section>
       )}
 
-      {apiKey && !error && (
+      {hasCreds && !error && (
         <p className="mt-6 text-sm text-zinc-500">
           {videos.length} video{videos.length === 1 ? '' : 's'}
-          {!videosOnly && <> · {folders.length} folder{folders.length === 1 ? '' : 's'}</>}
+          <> · {folders.length} folder{folders.length === 1 ? '' : 's'}</>
           {subItems.length > 0 && <> · {subItems.length} subtitle{subItems.length === 1 ? '' : 's'}</>}
           {nextToken && <> · more available below</>}
         </p>
@@ -341,7 +334,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             </div>
           ))}
         </div>
-      ) : apiKey && !error ? (
+      ) : hasCreds && !error ? (
         <>
           {folders.length === 0 && videos.length === 0 ? (
             <div className="mt-16 flex flex-col items-center gap-3 text-center">
@@ -355,7 +348,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             </div>
           ) : view === 'grid' ? (
             <motion.div layout className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {!videosOnly && folders.map((f, i) => (
+              {folders.map((f, i) => (
                 <motion.div key={f.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.25 }}>
                   <FolderCard name={f.name} onOpen={() => openFolder(f)} />
                 </motion.div>
@@ -372,7 +365,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             </motion.div>
           ) : (
             <div className="mt-4 divide-y divide-white/5 overflow-hidden rounded-2xl bg-zinc-900/60 ring-1 ring-white/10">
-              {!videosOnly && folders.map((f) => (
+              {folders.map((f) => (
                 <button key={f.id} type="button" onClick={() => openFolder(f)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/5">
                   <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-800">
                     <FolderOpen className="h-5 w-5 text-amber-400" />

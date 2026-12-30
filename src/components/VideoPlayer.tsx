@@ -10,10 +10,11 @@ import { useAppStore } from '../lib/store';
 import { streamUrl } from '../lib/drive';
 import { TranscodeEngine, UnsupportedMimeError } from '../lib/transcodeEngine';
 import { probeMedia } from '../lib/mediaProbe';
-import { detectCapabilities, explainHevc } from '../lib/capabilities';
+import { detectCapabilities, explainHevc, getCapabilities } from '../lib/capabilities';
 import type { Capabilities } from '../lib/capabilities';
 import { toVtt } from '../lib/subtitles';
-import { clamp, cx, formatBitrate, formatDuration } from '../lib/utils';
+import { clamp, cx, extOf, formatBitrate, formatDuration, prettyTitle } from '../lib/utils';
+import { pickPreferredAudio, trackMatchesLang } from '../lib/trackPrefs';
 
 type SubSelection = { type: 'off' } | { type: 'sidecar'; index: number } | { type: 'native'; index: number };
 
@@ -168,6 +169,10 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
   const conversionDoneRef = useRef(false);
   const lastSaveRef = useRef(0);
   const hideTimerRef = useRef<number | undefined>(undefined);
+  const openMenuRef = useRef<string | null>(null);
+  const statsOpenRef = useRef(false);
+  const shortcutsOpenRef = useRef(false);
+  const subManualRef = useRef(false);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const nextTimerRef = useRef<number | undefined>(undefined);
   const settingsRef = useRef(settings);
@@ -214,10 +219,20 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [sidecarTracks, setSidecarTracks] = useState<SidecarTrack[]>([]);
   const [nativeTracks, setNativeTracks] = useState<Array<{ label: string; lang: string; kind: string }>>([]);
-  const [selectedSub, setSelectedSub] = useState<SubSelection>(() =>
-    sidecars && sidecars.length > 0 ? { type: 'sidecar', index: 0 } : { type: 'off' },
-  );
+  const [selectedSub, setSelectedSub] = useState<SubSelection>(() => {
+    if (settings.defaultSubtitles === 'off') return { type: 'off' };
+    if (sidecars && sidecars.length > 0) {
+      const en = sidecars.findIndex((s) => /english/i.test(s.langLabel) || trackMatchesLang({ name: s.name }, 'en'));
+      return { type: 'sidecar', index: en >= 0 ? en : 0 };
+    }
+    return { type: 'off' };
+  });
+  const chooseSub = (s: SubSelection) => {
+    subManualRef.current = true;
+    setSelectedSub(s);
+  };
   const [selectedAudio, setSelectedAudio] = useState<number | undefined>(undefined);
+  const [chosenAudioLabel, setChosenAudioLabel] = useState<string | undefined>(undefined);
   const [statsTick, setStatsTick] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -281,6 +296,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     setConversionDone(false);
     conversionDoneRef.current = false;
     setTranscodeProcessed(at);
+    setChosenAudioLabel(undefined);
     setOffset(at);
     offsetRef.current = at;
     frameFailRef.current = false;
@@ -304,12 +320,21 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
           mode,
           maxHeight: settingsRef.current.transcodeMaxHeight,
           audioTrackNumber: selectedAudioRef.current,
+          preferredAudioLang: settingsRef.current.preferredAudio,
           durationSec: durationRef.current > 0 ? durationRef.current : undefined,
         },
         {
           onProgress: (t) => {
             if (sessionRef.current !== session) return;
             setTranscodeProcessed(t);
+          },
+          onTracksChosen: (t) => {
+            if (sessionRef.current !== session) return;
+            if (t.audioNumber !== undefined) {
+              setSelectedAudio(t.audioNumber);
+              selectedAudioRef.current = t.audioNumber;
+            }
+            if (t.audioLabel) setChosenAudioLabel(t.audioLabel);
           },
           onComplete: () => {
             if (sessionRef.current !== session) return;
@@ -409,14 +434,103 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
   // ---------- Mount / unmount ----------
 
   useEffect(() => {
-    const pref = settingsRef.current.enginePref;
-    if (pref === 'transcode') {
-      userPausedRef.current = false;
-      startTranscode(settingsRef.current.transcodeMode, resumeAtRef.current);
-    } else {
-      startNative(resumeAtRef.current);
-    }
+    let cancelled = false;
+    const init = async () => {
+      const pref = settingsRef.current.enginePref;
+      const resume = resumeAtRef.current;
+      if (pref === 'transcode') {
+        userPausedRef.current = false;
+        startTranscode(settingsRef.current.transcodeMode, resume);
+        return;
+      }
+      if (pref === 'native') { startNative(resume); return; }
+      // Auto: for MKV files, spend ~a few hundred ms probing codec +
+      // capabilities first — on browsers with no HEVC/AV1 decoder this
+      // skips the slow native-failure cycle and starts Compatibility
+      // immediately (biggest first-start saving for anime libraries).
+      const ext = extOf(file.name);
+      const isMkv = ext === 'mkv' || (file.mimeType ?? '').includes('matroska');
+      if (isMkv) {
+        try {
+          const [caps, info] = await Promise.all([
+            getCapabilities().catch(() => null),
+            probeMedia(url).catch(() => null),
+          ]);
+          if (cancelled || !videoRef.current) return;
+          if (info) {
+            setMediaInfo(info);
+            if (info.durationSec) { durationRef.current = info.durationSec; setDuration(info.durationSec); }
+          }
+          if (caps) setCaps(caps);
+          const codec = info?.video?.codec ?? null;
+          // Chrome (Linux/Android/Windows) cannot demux Matroska in a
+          // <video> element at all, so for MKV files there the native
+          // attempt would only burn ~12s before the watchdog fallback.
+          // Skip it and start the Compatibility stream immediately with
+          // the best mode for this codec (copy/remux when MSE supports
+          // the codec, H.264 encode otherwise).
+          if (caps && !caps.nativeMatroska) {
+            let mode: TranscodeMode = settingsRef.current.transcodeMode;
+            if (codec === 'avc') mode = 'remux';
+            else if (codec === 'hevc' && (caps.mseHevc || caps.mseHevc10)) mode = 'remux';
+            else if (codec === 'av1' && caps.mseAv1) mode = 'remux';
+            else if (codec === 'hevc' || codec === 'av1') mode = 'h264';
+            fallbackTriedRef.current = true; // native skipped deliberately
+            userPausedRef.current = false;
+            showToast('This browser cannot play MKV files directly — starting the Compatibility stream.');
+            startTranscode(mode, resume);
+            return;
+          }
+          // Honor the preferred audio language: native playback always
+          // uses the file's default track, so when the preferred-language
+          // track exists but is not the first/default one, use the
+          // Compatibility stream where the language choice can be applied
+          // (still a zero-cost packet copy for AVC/HEVC/AV1 on Chrome).
+          if (info && caps) {
+            const preferred = pickPreferredAudio(info.audios, settingsRef.current.preferredAudio);
+            const first = info.audios[0];
+            if (preferred && first && preferred.number !== first.number) {
+              let mode: TranscodeMode = settingsRef.current.transcodeMode;
+              if (codec === 'avc') mode = 'remux';
+              else if (codec === 'hevc' && (caps.mseHevc || caps.mseHevc10)) mode = 'remux';
+              else if (codec === 'av1' && caps.mseAv1) mode = 'remux';
+              else if (codec === 'hevc' || codec === 'av1') mode = 'h264';
+              fallbackTriedRef.current = true; // native skipped deliberately
+              userPausedRef.current = false;
+              showToast(`Starting Compatibility stream so your preferred audio language is used.`);
+              startTranscode(mode, resume);
+              return;
+            }
+          }
+          let nativeOk: boolean;
+          if (codec === 'hevc') {
+            nativeOk = !!(caps && (caps.decodeHevc || caps.decodeHevc10 || caps.nativeHevcInMp4 || caps.mseHevc || caps.mseHevc10));
+          } else if (codec === 'av1') {
+            nativeOk = !!(caps && (caps.decodeAv1 || caps.nativeAv1InMp4 || caps.mseAv1));
+          } else if (codec === 'avc') {
+            nativeOk = !!(caps && (caps.nativeMatroska || caps.mseAvc));
+          } else {
+            nativeOk = !!(caps && caps.nativeMatroska);
+          }
+          if (!nativeOk) {
+            let mode: TranscodeMode = settingsRef.current.transcodeMode;
+            if (codec === 'avc') mode = 'remux';
+            else if (codec === 'hevc' && caps?.mseHevc) mode = 'remux';
+            else if (codec === 'av1' && caps?.mseAv1) mode = 'remux';
+            else if (codec === 'hevc' || codec === 'av1') mode = 'h264';
+            fallbackTriedRef.current = true; // native skipped deliberately
+            userPausedRef.current = false;
+            showToast('Your browser lacks a decoder for this codec — starting the Compatibility stream directly.');
+            startTranscode(mode, resume);
+            return;
+          }
+        } catch { /* fall through to native */ }
+      }
+      if (!cancelled) startNative(resume);
+    };
+    void init();
     return () => {
+      cancelled = true;
       sessionRef.current += 1;
       window.clearTimeout(nextTimerRef.current);
       engineRef.current?.stop();
@@ -458,6 +572,60 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     detectCapabilities().then((c) => { if (live) setCaps(c); }).catch(() => undefined);
     return () => { live = false; };
   }, [url]);
+
+  // Media Session — Android Chrome lock-screen / notification controls.
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.metadata = new MediaMetadata({
+        title: prettyTitle(file.name),
+        artist: 'StreamDrive',
+        album: file.source === 'drive' ? 'Google Drive' : 'Demo library',
+        ...(file.thumbnail ? { artwork: [{ src: file.thumbnail, sizes: '640x360', type: 'image/jpeg' }] } : {}),
+      });
+    } catch { /* best effort */ }
+    const reg = (a: MediaSessionAction, h: (d: MediaSessionActionDetails) => void) => {
+      try { ms.setActionHandler(a, h); } catch { /* unsupported action */ }
+    };
+    reg('play', () => { void videoRef.current?.play().catch(() => undefined); });
+    reg('pause', () => { videoRef.current?.pause(); });
+    reg('seekbackward', () => seekBy(-10));
+    reg('seekforward', () => seekBy(10));
+    reg('seekto', (d) => { if (d.seekTime != null) seekTo(d.seekTime); });
+    return () => {
+      try { ms.metadata = null; ms.playbackState = 'none'; } catch { /* noop */ }
+      (['play', 'pause', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]).forEach((a) => {
+        try { ms.setActionHandler(a, null); } catch { /* noop */ }
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch { /* noop */ }
+  }, [playing]);
+
+  // Keep the screen awake while watching (Chrome Android/desktop).
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  useEffect(() => {
+    if (!playing) return;
+    const wl = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void>; addEventListener: (n: 'release', f: () => void) => void }> } }).wakeLock;
+    if (!wl) return;
+    let cancelled = false;
+    wl.request('screen').then((s) => {
+      if (cancelled) { void s.release().catch(() => undefined); return; }
+      wakeLockRef.current = s;
+      s.addEventListener('release', () => { if (wakeLockRef.current === s) wakeLockRef.current = null; });
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      const s = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (s) void s.release().catch(() => undefined);
+    };
+  }, [playing]);
 
   // Statistics refresh while open.
   useEffect(() => {
@@ -547,14 +715,39 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     });
   }, [selectedSub, sidecarTracks, nativeTracks, engineKind]);
 
+  // Default subtitle choice (once, unless the user picked manually):
+  // English embedded/sidecar track when the setting asks for it.
+  useEffect(() => {
+    if (subManualRef.current) return;
+    if (settingsRef.current.defaultSubtitles === 'off') return;
+    if (selectedSub.type !== 'off') return;
+    if (sidecarTracks.length > 0) return; // sidecar default already applied at mount
+    if (nativeTracks.length === 0) return;
+    const enIdx = nativeTracks.findIndex((t) => trackMatchesLang({ language: t.lang, name: t.label }, 'en'));
+    setSelectedSub({ type: 'native', index: enIdx >= 0 ? enIdx : 0 });
+  }, [nativeTracks, sidecarTracks, selectedSub.type]);
+
   // ---------- Controls visibility ----------
+
+  openMenuRef.current = openMenu;
+  statsOpenRef.current = statsOpen;
+  shortcutsOpenRef.current = shortcutsOpen;
 
   const pokeControls = () => {
     setShowControls(true);
     window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
-      if (playingRef.current) { setShowControls(false); setOpenMenu(null); }
-    }, 2600);
+      // Never hide controls unprompted by default (settings.controlsAutohide
+      // is opt-in), and never while any menu/overlay is open.
+      if (
+        playingRef.current &&
+        settingsRef.current.controlsAutohide &&
+        !openMenuRef.current && !statsOpenRef.current && !shortcutsOpenRef.current
+      ) {
+        setShowControls(false);
+        setOpenMenu(null);
+      }
+    }, 4000);
   };
   const playingRef = useRef(false);
   useEffect(() => { playingRef.current = playing; }, [playing]);
@@ -876,6 +1069,17 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
           return 0;
         })();
 
+  const controlsVisible = settings.controlsAutohide ? showControls : true;
+
+  const currentAudioLabel = ((): string => {
+    if (chosenAudioLabel) return chosenAudioLabel;
+    const a = mediaInfo?.audios.find((x) => x.number === selectedAudio) ?? mediaInfo?.audios[0];
+    return a ? `${a.name ?? `Track ${a.number}`} (${a.language ?? 'und'}${a.codec ? ` · ${a.codec.toUpperCase()}` : ''})` : '—';
+  })();
+  const currentSubLabel =
+    selectedSub.type === 'sidecar' ? (sidecarTracks[selectedSub.index]?.label ?? 'Sidecar') :
+    selectedSub.type === 'native' ? (nativeTracks[selectedSub.index]?.label ?? 'Embedded') : 'Off';
+
   const q = (() => { void statsTick; try { const v = videoRef.current as unknown as { getVideoPlaybackQuality?: () => { droppedVideoFrames: number; totalVideoFrames: number } } | null; return v?.getVideoPlaybackQuality?.(); } catch { return undefined; } })();
 
   return (
@@ -883,7 +1087,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
       ref={containerRef}
       className={cx(
         'ndp-no-select group/player relative aspect-video w-full overflow-hidden bg-black',
-        showControls ? 'cursor-auto' : 'cursor-none',
+        controlsVisible ? 'cursor-auto' : 'cursor-none',
       )}
       style={cueStyle}
       onPointerMove={pokeControls}
@@ -1010,7 +1214,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
       <div
         className={cx(
           'absolute inset-x-0 top-0 flex items-center gap-2 bg-black/55 px-3 py-2 backdrop-blur-sm transition-opacity duration-200',
-          showControls || openMenu ? 'opacity-100' : 'pointer-events-none opacity-0',
+          controlsVisible || openMenu ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
       >
         {onBack && (
@@ -1046,6 +1250,8 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
           <p>Engine: {engineKind}{engineKind === 'transcode' ? ` (${transcodeMode})` : ''}</p>
           <p>Source codec: {mediaInfo?.video?.codec ?? 'probing…'} {mediaInfo?.video?.width ?? ''}{mediaInfo?.video?.height ? `×${mediaInfo.video.height}` : ''}</p>
           <p>Source bitrate: {formatBitrate(mediaInfo?.video?.bitrate ?? undefined)}</p>
+          <p>Audio: {currentAudioLabel}</p>
+          <p>Subtitles: {currentSubLabel}</p>
           <p>Position: {formatDuration(currentTime)} / {formatDuration(duration)}</p>
           <p>Buffered ahead: {formatDuration(bufferedAhead)}</p>
           {engineKind === 'transcode' && <p>Stream offset: {formatDuration(offset)}</p>}
@@ -1134,6 +1340,16 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
             </>
           )}
 
+          {engineKind === 'native' && mediaInfo && mediaInfo.audios.length > 1 && (
+            <div className="mb-3">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-400">Audio track</p>
+              <p className="rounded-lg bg-white/5 px-3 py-2 text-xs leading-relaxed text-zinc-300 ring-1 ring-white/10">
+                Native playback can&apos;t switch audio tracks. Your preferred audio language is applied automatically in
+                Compatibility mode. Tracks in this file: {mediaInfo.audios.map((a) => `${a.name ?? `Track ${a.number}`} (${a.language ?? 'und'})`).join(', ')}.
+              </p>
+            </div>
+          )}
+
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-zinc-400">Speed</p>
           <div className="mb-3 flex flex-wrap gap-1.5">
             {SPEEDS.map((s) => (
@@ -1161,6 +1377,18 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
               <span className={cx('block h-4 w-4 rounded-full bg-white transition-transform', settings.ambient && 'translate-x-4')} />
             </button>
           </div>
+          <div className="mt-2 flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 ring-1 ring-white/10">
+            <span className="text-xs font-medium text-zinc-200">Auto-hide controls while playing</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.controlsAutohide}
+              onClick={() => setSettings({ controlsAutohide: !settings.controlsAutohide })}
+              className={cx('h-5 w-9 rounded-full p-0.5 transition', settings.controlsAutohide ? 'bg-rose-600' : 'bg-zinc-600')}
+            >
+              <span className={cx('block h-4 w-4 rounded-full bg-white transition-transform', settings.controlsAutohide && 'translate-x-4')} />
+            </button>
+          </div>
           <p className="mt-3 text-[11px] leading-relaxed text-zinc-500">
             Compatibility mode demuxes the file over HTTP Range and feeds MediaSource live — it never downloads the whole MKV.
             Re-encoding to H.264 is CPU-heavy; 720p is a good balance.
@@ -1176,7 +1404,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
           </div>
           <button
             type="button"
-            onClick={() => { setSelectedSub({ type: 'off' }); setOpenMenu(null); }}
+            onClick={() => { chooseSub({ type: 'off' }); setOpenMenu(null); }}
             className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm text-zinc-200 hover:bg-white/10"
           >
             <span>Off</span>
@@ -1186,7 +1414,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
             <button
               key={i}
               type="button"
-              onClick={() => { setSelectedSub({ type: 'sidecar', index: i }); setOpenMenu(null); }}
+              onClick={() => { chooseSub({ type: 'sidecar', index: i }); setOpenMenu(null); }}
               className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm text-zinc-200 hover:bg-white/10"
             >
               <span>{t.label} <span className="text-xs text-zinc-500">(.{t.ext} sidecar)</span></span>
@@ -1197,13 +1425,24 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
             <button
               key={`n-${i}`}
               type="button"
-              onClick={() => { setSelectedSub({ type: 'native', index: i }); setOpenMenu(null); }}
+              onClick={() => { chooseSub({ type: 'native', index: i }); setOpenMenu(null); }}
               className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm text-zinc-200 hover:bg-white/10"
             >
               <span>{t.label || 'Embedded'} <span className="text-xs text-zinc-500">({t.lang || 'embedded'})</span></span>
               {selectedSub.type === 'native' && selectedSub.index === i && <Check className="h-4 w-4 text-rose-400" />}
             </button>
           ))}
+          {mediaInfo && mediaInfo.subtitles.length > nativeTracks.length && (
+            <div className="mt-2 px-2.5">
+              <p className="text-xs leading-relaxed text-zinc-400">
+                This file also contains {mediaInfo.subtitles.length - nativeTracks.length} embedded subtitle track(s)
+                {mediaInfo.subtitles.slice(nativeTracks.length).map((s) => ` (${s.language ?? 'und'}${s.codec ? ` · ${s.codec}` : ''})`).join(',')}
+                {' '}that this browser can&apos;t render in the player
+                {engineKind === 'transcode' ? ' (compatibility mode cannot carry embedded ASS)' : ''}.
+                A same-named <span className="text-zinc-200">.srt / .vtt / .ass</span> sidecar in Drive works in every mode.
+              </p>
+            </div>
+          )}
           {sidecarTracks.length === 0 && nativeTracks.length === 0 && (
             <p className="px-2.5 py-2 text-xs leading-relaxed text-zinc-400">
               No subtitles found. Put a matching <span className="text-zinc-200">.srt / .vtt / .ass</span> file with the same name next to the video in Drive.
@@ -1333,7 +1572,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
       <div
         className={cx(
           'absolute inset-x-0 bottom-0 bg-black/55 px-3 pb-2 pt-1 backdrop-blur-sm transition-opacity duration-200',
-          showControls || openMenu || pausedUi() ? 'opacity-100' : 'pointer-events-none opacity-0',
+          controlsVisible || openMenu || pausedUi() ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
       >
         <SeekBar duration={duration} current={currentTime} buffered={bufferedRanges} bookmarks={bookmarks} onSeek={seekTo} />

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AppSettings, PlayableFile, ProgressEntry } from './types';
-import { DEFAULT_FOLDER_ID, ENV_API_KEY } from './drive';
+import { DEFAULT_FOLDER_ID, ENV_API_KEY, configureDriveProxy } from './drive';
 
 const STORAGE_KEY = 'streamdrive-store-v1';
 
@@ -12,6 +12,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   transcodeMaxHeight: 720,
   autoplayNext: true,
   ambient: true,
+  controlsAutohide: false,
+  preferredAudio: 'hi',
+  defaultSubtitles: 'en',
+  librarySort: 'name',
+  proxyUrl: '',
   subtitles: { scale: 1, color: '#ffffff', background: true },
 };
 
@@ -102,7 +107,9 @@ export const useAppStore = create<AppState>()((set) => ({
 }));
 
 // Persist settings/history/bookmarks (API key stays in the user's browser only).
+configureDriveProxy(initial.settings.proxyUrl);
 useAppStore.subscribe((s) => {
+  configureDriveProxy(s.settings.proxyUrl);
   try {
     const data: Persisted = { settings: s.settings, progress: s.progress, bookmarks: s.bookmarks };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));

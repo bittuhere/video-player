@@ -3,7 +3,7 @@ import {
   AlertTriangle, Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Trash2, X,
 } from 'lucide-react';
 import { DEFAULT_SETTINGS, useAppStore } from '../lib/store';
-import { ENV_API_KEY, listFolder, parseDriveId } from '../lib/drive';
+import { listFolder, parseDriveId } from '../lib/drive';
 import { detectCapabilities } from '../lib/capabilities';
 import type { Capabilities } from '../lib/capabilities';
 import type { EnginePref, TranscodeMode } from '../lib/types';
@@ -67,6 +67,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
   const historyCount = useAppStore((s) => Object.keys(s.progress).length);
 
   const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [proxyDraft, setProxyDraft] = useState('');
   const [folderDraft, setFolderDraft] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -91,8 +92,12 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
 
   useEffect(() => {
     if (!open) return;
-    setApiKeyDraft(settings.apiKey);
-    setFolderDraft(settings.folderId);
+    // Credential fields always start empty — saved API key / folder ID are
+    // never displayed back. Typing replaces the active value; leaving a
+    // field empty keeps the currently active (built-in or saved) value.
+    setApiKeyDraft('');
+    setFolderDraft('');
+    setProxyDraft(settings.proxyUrl);
     setTestResult(null);
     setConfirmClear(false);
     setConfirmReset(false);
@@ -117,9 +122,9 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
   const folderValid = folderDraft.trim() === '' || parsedFolder !== null;
 
   const testConnection = async () => {
-    const key = apiKeyDraft.trim();
+    const key = apiKeyDraft.trim() || settings.apiKey;
     const folderId = parsedFolder ?? settings.folderId;
-    if (!key) { setTestResult({ ok: false, msg: 'Enter an API key first.' }); return; }
+    if (!key && !(proxyDraft.trim() || settings.proxyUrl)) { setTestResult({ ok: false, msg: 'Enter an API key (or a proxy URL) first.' }); return; }
     setTesting(true);
     setTestResult(null);
     try {
@@ -137,9 +142,9 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
   };
 
   const saveConnection = () => {
-    const key = apiKeyDraft.trim();
+    const key = apiKeyDraft.trim() || settings.apiKey;
     const folderId = parsedFolder ?? (folderDraft.trim() || settings.folderId);
-    setSettings({ apiKey: key, folderId });
+    setSettings({ apiKey: key, folderId, proxyUrl: proxyDraft.trim() });
     onClose();
   };
 
@@ -152,7 +157,8 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
       `MSE AVC/HEVC(10)/AV1/VP9: ${caps.mseAvc}/${caps.mseHevc || caps.mseHevc10}/${caps.mseAv1}/${caps.mseVp9}`,
       `WebCodecs decode AVC/HEVC/HEVC10/AV1: ${caps.decodeAvc}/${caps.decodeHevc}/${caps.decodeHevc10}/${caps.decodeAv1}`,
       `WebCodecs encode AVC: ${caps.encodeAvc}`,
-      `Native canPlayType: matroska="${caps.nativeMatroska}" hevc-mp4="${caps.nativeHevcInMp4}"`,
+      `Platform: ${navigator.platform} · UA: ${navigator.userAgent}`,
+      `Native canPlayType: matroska="${caps.nativeMatroska}" hevc-mp4="${caps.nativeHevcInMp4}" av1-mp4="${caps.nativeAv1InMp4}"`,
     ];
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
@@ -195,9 +201,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
           <section ref={refs.connection} className="scroll-mt-24">
             <h3 className="text-base font-bold text-white">Google Drive connection</h3>
             <p className="mt-1 text-sm leading-relaxed text-zinc-400">
-              {ENV_API_KEY
-                ? 'A build-time API key (GitHub secret API_GDRIVE) is already embedded in this deployment and pre-filled below. You can override it locally — your override never leaves this browser.'
-                : 'Free key: Google Cloud Console → enable the Drive API → create an API key → restrict it to Drive API + your HTTP referrers.'}{' '}
+              {'Free key: Google Cloud Console → enable the Drive API → create an API key → restrict it to Drive API + your HTTP referrers.'}{' '}
               <a className="text-rose-400 underline hover:text-rose-300" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">
                 console.cloud.google.com/apis/credentials
               </a>
@@ -209,7 +213,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
                 type={showKey ? 'text' : 'password'}
                 value={apiKeyDraft}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
-                placeholder="AIza…"
+                placeholder={settings.apiKey ? '••••••••••••••••' : 'Paste your Google Drive API key'}
                 autoComplete="off"
                 className="h-11 w-full rounded-xl bg-zinc-900 pl-3.5 pr-11 font-mono text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-600 focus:ring-rose-500"
               />
@@ -229,7 +233,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
               type="text"
               value={folderDraft}
               onChange={(e) => setFolderDraft(e.target.value)}
-              placeholder="https://drive.google.com/drive/folders/…"
+              placeholder={settings.folderId ? '••••••••••••••••' : 'Paste a Drive folder link or ID'}
               className={cx('mt-1.5 h-11 w-full rounded-xl bg-zinc-900 px-3.5 text-sm text-zinc-100 ring-1 outline-none placeholder:text-zinc-600 focus:ring-rose-500',
                 folderValid ? 'ring-white/10' : 'ring-red-500')}
             />
@@ -238,6 +242,21 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
             ) : folderDraft.trim() ? (
               <p className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-400"><Check className="h-3.5 w-3.5" /> Folder ID detected: <span className="font-mono">{parsedFolder}</span></p>
             ) : null}
+
+            <label className="mt-4 block text-xs font-semibold uppercase tracking-wide text-zinc-500" htmlFor="ndp-proxy">Proxy URL (optional — Cloudflare Worker)</label>
+            <input
+              id="ndp-proxy"
+              type="text"
+              value={proxyDraft}
+              onChange={(e) => setProxyDraft(e.target.value)}
+              placeholder="https://your-worker.example.workers.dev"
+              autoComplete="off"
+              spellCheck={false}
+              className="mt-1.5 h-11 w-full rounded-xl bg-zinc-900 px-3.5 font-mono text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-600 focus:ring-rose-500"
+            />
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
+              Route Drive API calls through your own Cloudflare Worker so the API key stays server-side and never ships to the browser. See <span className="text-zinc-300">cloudflare-worker/README.md</span> in the project folder.
+            </p>
 
             {testResult && (
               <div className={cx('mt-3 flex items-start gap-2 rounded-xl p-3 text-sm ring-1',
@@ -321,6 +340,32 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
             <div className="mt-4 space-y-2">
               <Toggle label="Autoplay next video" checked={settings.autoplayNext} onChange={(v) => setSettings({ autoplayNext: v })} />
               <Toggle label="Ambient glow behind player" checked={settings.ambient} onChange={(v) => setSettings({ ambient: v })} />
+              <Toggle label="Auto-hide controls while playing" checked={settings.controlsAutohide} onChange={(v) => setSettings({ controlsAutohide: v })} />
+            </div>
+            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-zinc-500">Preferred audio language</p>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-500">Applied automatically in Compatibility mode (native playback can't switch tracks). For multi-audio anime files, Hindi is picked when present.</p>
+            <div className="mt-1.5">
+              <Seg<string>
+                value={settings.preferredAudio}
+                onChange={(v) => setSettings({ preferredAudio: v })}
+                options={[
+                  { value: 'hi', label: 'Hindi first' },
+                  { value: 'en', label: 'English first' },
+                  { value: 'ja', label: 'Japanese first' },
+                  { value: 'primary', label: 'File default' },
+                ]}
+              />
+            </div>
+            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-zinc-500">Subtitles by default</p>
+            <div className="mt-1.5">
+              <Seg<'en' | 'off'>
+                value={settings.defaultSubtitles}
+                onChange={(v) => setSettings({ defaultSubtitles: v })}
+                options={[
+                  { value: 'en', label: 'English if available' },
+                  { value: 'off', label: 'Always off' },
+                ]}
+              />
             </div>
           </section>
 
