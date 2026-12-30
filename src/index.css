@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-brand: #e11d48;
+  --color-brand-dark: #be123c;
+  --color-surface: #101013;
+  --color-surface-2: #17171c;
+  --color-surface-3: #1f1f26;
+  --color-line: #26262e;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-fade-in: fadeIn 0.25s ease both;
+}
+
+@keyframes shimmer {
+  0% { opacity: 0.55; }
+  50% { opacity: 1; }
+  100% { opacity: 0.55; }
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+html, body {
+  background-color: #09090b;
+  color: #f4f4f5;
+  font-family: var(--font-sans);
+  overscroll-behavior-y: none;
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2e2e37; border-radius: 8px; border: 2px solid #09090b; }
+::-webkit-scrollbar-thumb:hover { background: #3f3f4a; }
+
+::selection { background: #e11d48; color: #fff; }
+
+/* Native subtitle cue styling (driven by CSS variables set from settings) */
+video.ndp-captions::cue {
+  background-color: var(--cue-bg, rgba(0, 0, 0, 0.75));
+  color: var(--cue-color, #ffffff);
+  font-size: var(--cue-size, 20px);
+  font-family: var(--font-sans);
+  line-height: 1.4;
+}
+video.ndp-captions::cue(:future) { color: var(--cue-color, #ffffff); }
+
+/* Range inputs (volume, settings sliders) */
+input[type="range"].ndp-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: #3f3f46;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].ndp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px; height: 13px;
+  border-radius: 9999px;
+  background: #fff;
+  border: none;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+}
+input[type="range"].ndp-range::-moz-range-thumb {
+  width: 13px; height: 13px;
+  border-radius: 9999px;
+  background: #fff;
+  border: none;
+}
+
+/* Hide the native player chrome artifacts we never use */
+video::-webkit-media-controls { display: none !important; }
+video::-internal-media-controls-button { display: none !important; }
+
+.ndp-no-select { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
