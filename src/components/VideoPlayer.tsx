@@ -163,7 +163,8 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
   const readyRef = useRef(false);
   const userPausedRef = useRef(false);
   const fallbackTriedRef = useRef(false);
-  const h264RetryRef = useRef(false);
+  const triedModesRef = useRef<Set<TranscodeMode>>(new Set());
+  const stallTimerRef = useRef<number | undefined>(undefined);
   const endedRef = useRef(false);
   const frameFailRef = useRef(false);
   const conversionDoneRef = useRef(false);
@@ -267,10 +268,16 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
 
   const handleTranscodeFailure = (err: Error, mode: TranscodeMode, at: number, session: number) => {
     if (sessionRef.current !== session) return;
-    if (mode === 'remux' && !h264RetryRef.current) {
-      h264RetryRef.current = true;
-      showToast('Remux is not supported for this file in your browser — switching to H.264 transcode…');
-      startTranscode('h264', at);
+    window.clearInterval(stallTimerRef.current);
+    const other: TranscodeMode = mode === 'remux' ? 'h264' : 'remux';
+    if (!triedModesRef.current.has(other)) {
+      triedModesRef.current.add(other);
+      showToast(
+        mode === 'remux'
+          ? 'Packet-copy streaming did not produce video in this browser — switching to H.264 transcode…'
+          : 'H.264 transcode did not produce video in this browser — trying packet-copy remux…',
+      );
+      startTranscode(other, at);
       return;
     }
     setBuffering(false);
@@ -300,6 +307,8 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     setOffset(at);
     offsetRef.current = at;
     frameFailRef.current = false;
+    triedModesRef.current.add(mode);
+    window.clearInterval(stallTimerRef.current);
     readyRef.current = false;
     setBufferedRanges([]);
 
@@ -312,6 +321,42 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
         handleTranscodeFailure(new Error('Timed out starting the compatibility stream.'), mode, at, session);
       }
     }, 30_000);
+
+    // Stall watchdog: some browsers accept the transcoded stream (or keep
+    // the transcoder busy reading input) yet never produce a single video
+    // frame — e.g. MSE reports a codec as supported but has no decoder
+    // behind it (common for HEVC on Linux Chrome). Detect "no frames" and
+    // "frozen playback" and fail over to the other transcode mode instead
+    // of hanging forever.
+    const stallStartedAt = Date.now();
+    let firstFrameSeen = false;
+    let lastCt = -1;
+    let lastCtAt = Date.now();
+    let lastProc = -1;
+    let lastProcAt = Date.now();
+    const stallTimer = window.setInterval(() => {
+      if (sessionRef.current !== session) { window.clearInterval(stallTimer); return; }
+      const v = videoRef.current;
+      if (!v) return;
+      const proc = (engineRef.current as unknown as { processedTime?: number } | null)?.processedTime ?? 0;
+      if (proc > lastProc + 0.25) { lastProc = proc; lastProcAt = Date.now(); }
+      const hasFrame = v.videoWidth > 0 && v.readyState >= 2;
+      if (hasFrame) {
+        if (!firstFrameSeen) { firstFrameSeen = true; lastCt = v.currentTime; lastCtAt = Date.now(); return; }
+        if (v.currentTime > lastCt + 0.05) { lastCt = v.currentTime; lastCtAt = Date.now(); return; }
+        if (!v.paused && !userPausedRef.current && Date.now() - lastCtAt > 7000 && Date.now() - lastProcAt > 7000) {
+          window.clearInterval(stallTimer);
+          handleTranscodeFailure(new Error('Video playback froze (no frames decoded) in this browser.'), mode, at, session);
+        }
+        return;
+      }
+      if (v.paused && userPausedRef.current) return; // user paused before first frame
+      if (Date.now() - stallStartedAt > 12000) {
+        window.clearInterval(stallTimer);
+        handleTranscodeFailure(new Error('No video frames are being decoded by this browser.'), mode, at, session);
+      }
+    }, 1000);
+    stallTimerRef.current = stallTimer;
 
     void engine
       .start(
@@ -370,6 +415,8 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     const video = videoRef.current;
     if (!video) return;
     sessionRef.current += 1;
+    triedModesRef.current.clear();
+    window.clearInterval(stallTimerRef.current);
     engineRef.current?.stop();
     setEngineKind('native');
     setError(null);
@@ -390,6 +437,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     if (fallbackTriedRef.current || settingsRef.current.enginePref === 'native') return false;
     fallbackTriedRef.current = true;
     showToast(toastMsg);
+    triedModesRef.current.clear();
     startTranscode(settingsRef.current.transcodeMode, displayRef.current > 0 ? displayRef.current : resumeAtRef.current);
     return true;
   };
@@ -533,6 +581,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
       cancelled = true;
       sessionRef.current += 1;
       window.clearTimeout(nextTimerRef.current);
+      window.clearInterval(stallTimerRef.current);
       engineRef.current?.stop();
       engineRef.current = null;
       const pos = displayRef.current;
@@ -867,6 +916,7 @@ export default function VideoPlayer({ file, sidecars, siblings, onPlaySibling, o
     startTranscode(mode, displayRef.current);
   };
   const switchEngineManual = (kind: 'native' | 'transcode', mode?: TranscodeMode) => {
+    triedModesRef.current.clear();
     if (mode) transcodeModeRef.current = mode;
     setOpenMenu(null);
     if (kind === 'transcode') {

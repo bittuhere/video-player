@@ -94,8 +94,8 @@ export async function detectCapabilities(): Promise<Capabilities> {
   const hasWebCodecs = 'VideoDecoder' in window && 'VideoEncoder' in window;
   const [decAvc, decHevc, decHevc10, decAv1, encAvc] = await Promise.all([
     decoderSupported(['avc1.640028', 'avc1.42001f']),
-    decoderSupported(['hvc1.1.6.L120.B0', 'hev1.1.6.L120.B0']),
-    decoderSupported(['hvc1.2.4.L120.B0', 'hev1.2.4.L120.B0']),
+    decoderSupported(['hvc1.1.6.L93.B0', 'hev1.1.6.L93.B0', 'hvc1.1.6.L120.B0', 'hev1.1.6.L120.B0']),
+    decoderSupported(['hvc1.2.4.L93.B0', 'hev1.2.4.L93.B0', 'hvc1.2.4.L120.B0', 'hev1.2.4.L120.B0', 'hvc1.2.4.L150.B0']),
     decoderSupported(['av01.0.15M.08']),
     encoderSupportedAvc(),
   ]);
@@ -104,8 +104,8 @@ export async function detectCapabilities(): Promise<Capabilities> {
     platform: navigator.platform || '—',
     mediaSource: typeof MediaSource !== 'undefined',
     mseAvc: mseSupported('video/mp4; codecs="avc1.640028,mp4a.40.2"'),
-    mseHevc: mseSupported('video/mp4; codecs="hvc1.1.6.L120.B0,mp4a.40.2"'),
-    mseHevc10: mseSupported('video/mp4; codecs="hvc1.2.4.L120.B0,mp4a.40.2"'),
+    mseHevc: ['hvc1.1.6.L93.B0', 'hvc1.1.6.L120.B0', 'hev1.1.6.L93.B0'].some((c) => mseSupported(`video/mp4; codecs="${c},mp4a.40.2"`)),
+    mseHevc10: ['hvc1.2.4.L93.B0', 'hvc1.2.4.L120.B0', 'hev1.2.4.L93.B0', 'hev1.2.4.L120.B0'].some((c) => mseSupported(`video/mp4; codecs="${c},mp4a.40.2"`)),
     mseAv1: mseSupported('video/mp4; codecs="av01.0.15M.08,mp4a.40.2"'),
     mseVp9: mseSupported('video/webm; codecs="vp9,opus"'),
     webCodecs: hasWebCodecs,
@@ -127,6 +127,6 @@ export function explainHevc(): string {
     '<video> element at all (Firefox has no HEVC decoder on most platforms; Chrome needs HEVC hardware/OS support). This player ' +
     'handles it two ways: (1) native Range streaming when the browser can play it, and (2) a WebCodecs compatibility mode that ' +
     'demuxes the MKV over HTTP Range and re-encodes on the fly to H.264 fragmented MP4 for MediaSource — playback starts after ' +
-    'a few seconds instead of downloading the whole file. For the smoothest experience use Chrome/Edge on desktop, or Safari (best native HEVC support).'
+    'a few seconds instead of downloading the whole file. The player automatically retries both paths (packet-copy remux and decode to H.264) if one produces no video frames, and reports clearly if neither works. To see exactly what your browser supports, open Settings → Browser codec diagnostics and look at the MSE HEVC / WebCodecs HEVC lines. For the smoothest experience use Chrome/Edge on desktop, or Safari (best native HEVC support).'
   );
 }
