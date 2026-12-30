@@ -56,6 +56,31 @@ video.ndp-captions::cue {
 }
 video.ndp-captions::cue(:future) { color: var(--cue-color, #ffffff); }
 
+/* Movi engine subtitle overlay (MoviPlayer renders cue DOM into our div) */
+.ndp-movi-subs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  text-align: center;
+  pointer-events: none;
+  font-family: var(--font-sans);
+}
+.ndp-movi-subs,
+.ndp-movi-subs * {
+  color: var(--cue-color, #ffffff);
+  font-size: var(--cue-size, 20px);
+  line-height: 1.4;
+}
+.ndp-movi-subs > *,
+.ndp-movi-subs span {
+  background-color: var(--cue-bg, rgba(0, 0, 0, 0.78));
+  padding: 0.12em 0.45em;
+  border-radius: 0.25em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 /* Range inputs (volume, settings sliders) */
 input[type="range"].ndp-range {
   -webkit-appearance: none;

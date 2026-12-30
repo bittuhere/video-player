@@ -28,10 +28,8 @@ export interface SidecarSubtitle {
   fetchText: () => Promise<string>;
 }
 
-export type EngineKind = 'native' | 'transcode';
-export type EnginePref = 'auto' | 'native' | 'transcode';
-/** remux = packet-copy into fragmented MP4 (fast, lossless). h264 = full WebCodecs re-encode. */
-export type TranscodeMode = 'remux' | 'h264';
+/** Movi decoder preference: 'auto' = hardware first with automatic software fallback; 'software' = FFmpeg WASM always. */
+export type DecoderPref = 'auto' | 'software';
 
 export interface SubtitlePrefs {
   /** 0.8 – 1.6 scale applied to the cue font size. */
@@ -43,10 +41,8 @@ export interface SubtitlePrefs {
 export interface AppSettings {
   apiKey: string;
   folderId: string;
-  enginePref: EnginePref;
-  transcodeMode: TranscodeMode;
-  /** Max output height for h264 transcoding; 0 = keep original resolution. */
-  transcodeMaxHeight: number;
+  /** MoviPlayer decoder preference (applies to the Movi engine). */
+  decoderPref: DecoderPref;
   autoplayNext: boolean;
   ambient: boolean;
   /** Auto-hide player controls while playing (default off — controls stay put). */

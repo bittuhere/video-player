@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, useAppStore } from '../lib/store';
 import { listFolder, parseDriveId } from '../lib/drive';
 import { detectCapabilities } from '../lib/capabilities';
 import type { Capabilities } from '../lib/capabilities';
-import type { EnginePref, TranscodeMode } from '../lib/types';
+import type { DecoderPref } from '../lib/types';
 import { cx } from '../lib/utils';
 
 interface SettingsModalProps {
@@ -294,56 +294,30 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
           {/* Playback */}
           <section ref={refs.playback} className="scroll-mt-24">
             <h3 className="text-base font-bold text-white">Playback</h3>
-            <p className="mt-1 text-sm text-zinc-400">Engine used for new videos. <b className="text-zinc-200">Auto</b> tries native Range streaming first and falls back automatically if your browser can&apos;t decode the file.</p>
-            <div className="mt-3">
-              <Seg<EnginePref>
-                value={settings.enginePref}
-                onChange={(v) => setSettings({ enginePref: v })}
-                options={[
-                  { value: 'auto', label: 'Auto' },
-                  { value: 'native', label: 'Native only' },
-                  { value: 'transcode', label: 'Compatibility' },
-                ]}
-              />
-            </div>
-            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-zinc-500">Compatibility mode</p>
+            <p className="mt-1 text-sm text-zinc-400">MKV files play through the <b className="text-zinc-200">Movi engine</b> — a WASM demuxer/decoder that reads only the parts being played (HTTP Range, never a full download). MP4/WebM files use the browser&apos;s native player.</p>
+            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-zinc-500">Movi decoder</p>
             <div className="mt-1.5">
-              <Seg<TranscodeMode>
-                value={settings.transcodeMode}
-                onChange={(v) => setSettings({ transcodeMode: v })}
+              <Seg<DecoderPref>
+                value={settings.decoderPref}
+                onChange={(v) => setSettings({ decoderPref: v })}
                 options={[
-                  { value: 'remux', label: 'Remux packets (fastest)' },
-                  { value: 'h264', label: 'Re-encode to H.264' },
+                  { value: 'auto', label: 'Auto (hardware first)' },
+                  { value: 'software', label: 'Software (FFmpeg WASM)' },
                 ]}
               />
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
-              Remux copies the original codecs into fragmented MP4 (needs browser HEVC-in-MSE support). H.264 re-encode works almost everywhere WebCodecs exists, but uses CPU.
+              Auto prefers hardware decoding and automatically retries with the software decoder when playback
+              stalls (this fixes e.g. HEVC 10-bit MKV on systems without hardware HEVC). Software decoding plays
+              virtually any codec but uses more CPU and battery. The player&apos;s settings menu can switch live.
             </p>
-            {settings.transcodeMode === 'h264' && (
-              <>
-                <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-zinc-500">Re-encode height</p>
-                <div className="mt-1.5">
-                  <Seg<number>
-                    value={settings.transcodeMaxHeight}
-                    onChange={(v) => setSettings({ transcodeMaxHeight: v })}
-                    options={[
-                      { value: 480, label: '480p · fastest' },
-                      { value: 720, label: '720p · balanced' },
-                      { value: 1080, label: '1080p' },
-                      { value: 0, label: 'Original' },
-                    ]}
-                  />
-                </div>
-              </>
-            )}
             <div className="mt-4 space-y-2">
               <Toggle label="Autoplay next video" checked={settings.autoplayNext} onChange={(v) => setSettings({ autoplayNext: v })} />
               <Toggle label="Ambient glow behind player" checked={settings.ambient} onChange={(v) => setSettings({ ambient: v })} />
               <Toggle label="Auto-hide controls while playing" checked={settings.controlsAutohide} onChange={(v) => setSettings({ controlsAutohide: v })} />
             </div>
             <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-zinc-500">Preferred audio language</p>
-            <p className="mt-1 text-xs leading-relaxed text-zinc-500">Applied automatically in Compatibility mode (native playback can't switch tracks). For multi-audio anime files, Hindi is picked when present.</p>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-500">Applied automatically whenever a file has multiple audio tracks (Movi engine). For multi-audio anime files, Hindi is picked when present.</p>
             <div className="mt-1.5">
               <Seg<string>
                 value={settings.preferredAudio}
@@ -451,7 +425,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
                 {capRow('Hardware decode HEVC', caps.decodeHevc)}
                 {capRow('Hardware decode HEVC 10-bit', caps.decodeHevc10)}
                 {capRow('Hardware decode AV1', caps.decodeAv1)}
-                {capRow('Hardware encode H.264 (transcode)', caps.encodeAvc)}
+                {capRow('WebCodecs encode H.264', caps.encodeAvc)}
                 {capRow('Native <video> Matroska MKV', caps.nativeMatroska || '"" (no)')}
                 {capRow('Native <video> HEVC in MP4', caps.nativeHevcInMp4 || '"" (no)')}
               </div>

@@ -7,9 +7,7 @@ const STORAGE_KEY = 'streamdrive-store-v1';
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: ENV_API_KEY,
   folderId: DEFAULT_FOLDER_ID,
-  enginePref: 'auto',
-  transcodeMode: 'remux',
-  transcodeMaxHeight: 720,
+  decoderPref: 'auto',
   autoplayNext: true,
   ambient: true,
   controlsAutohide: false,

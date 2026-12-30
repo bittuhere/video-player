@@ -3,23 +3,27 @@
 A modern React video player that **streams videos directly from a Google Drive folder using HTTP Range requests** —
 playback starts in seconds and you only download the bytes you actually watch. No server, no uploads, no full-file downloads.
 
-Built for libraries of **HEVC/H.265 10-bit `.mkv`** files, with a WebCodecs compatibility mode that transcodes on the fly
-in the browser when the browser itself can't decode the file.
+Built for libraries of **HEVC/H.265 10-bit `.mkv`** files. MKV playback runs through the
+[movi-player](https://www.npmjs.com/package/movi-player) engine (FFmpeg-WASM demuxer + WebCodecs hardware decoding
+with automatic software-decode fallback), streamed from Drive over HTTP Range — no server, no transcoding, no uploads.
 
-![stack](https://img.shields.io/badge/React-19-61dafb) ![stack](https://img.shields.io/badge/TypeScript-5.8-3178c6) ![stack](https://img.shields.io/badge/Vite-8-646cff) ![stack](https://img.shields.io/badge/MediaBunny-1.66-000000)
+![stack](https://img.shields.io/badge/React-19-61dafb) ![stack](https://img.shields.io/badge/TypeScript-5.8-3178c6) ![stack](https://img.shields.io/badge/Vite-8-646cff) ![stack](https://img.shields.io/badge/MoviPlayer-0.4-000000) ![stack](https://img.shields.io/badge/MediaBunny-1.66-000000)
 
 ## Features
 
 **Streaming (data-saving)**
 - Real HTTP Range streaming from Drive (`files.get?alt=media` answers `206 Partial Content`). The browser fetches only the
   chunks around the playhead; seeking jumps straight to the right bytes — a 4 GB movie can start in ~1 s on a decent connection.
-- Compatibility mode also reads with Range requests via [Mediabunny](https://mediabunny.dev) (`UrlSource`) and feeds a
-  MediaSource live — the file is never downloaded whole, and nothing is stored.
-
-**HEVC 10-bit MKV handling (3 tiers, auto-selected)**
-1. **Native** — if your browser can play the file (Safari, Chrome/Edge with HEVC support), it just streams.
-2. **Remux** — demux the MKV in-browser and packet-copy the video/audio into fragmented MP4 for MediaSource. Zero re-encode, instant, lossless.
-3. **H.264 re-encode** — full WebCodecs decode→encode to H.264+AAC fragmented MP4 (720p default), for browsers with no HEVC path (e.g. Firefox). CPU-heavy but plays almost anywhere.
+**Movi engine (MKV files)**
+- MKV files play through [movi-player](https://www.npmjs.com/package/movi-player): its FFmpeg-WASM demuxer reads the
+  Drive file over HTTP Range (only the bytes being played), and decoding uses WebCodecs hardware when available.
+- **Auto decoder** — hardware first; if playback stalls (e.g. HEVC with no hardware decoder), the player automatically
+  retries with the built-in **FFmpeg WASM software decoder**, which plays virtually any codec (HEVC 10-bit, AV1, Opus…)
+  in any modern browser. A quick Hardware/Software toggle lives in the player's top bar and settings menu.
+- Embedded subtitles (including ASS) render automatically; your preferred audio language (Hindi by default) and
+  English subtitles are selected automatically. Sidecar `.srt/.vtt/.ass` files also work in Movi mode.
+- MP4/WebM files use the browser's native player (also Range-streamed). You can switch engines per session in the
+  player settings menu.
 
 **Library**
 - Folder browsing with breadcrumbs, subfolders, search (server-side Drive query), sorting, grid/list views, pagination
@@ -31,40 +35,40 @@ in the browser when the browser itself can't decode the file.
 - Custom cinematic controls: buffered-range seek bar with hover time, volume, speed (0.25×–2×), loop, PiP, fullscreen
 - Double-tap seeking (±10 s), touch gestures (horizontal = scrub, right = volume, left = brightness)
 - Keyboard shortcuts (`Space/K`, `←/→`, `J/L`, `↑/↓`, `M`, `F`, `P`, `I`, `B`, `[` `]` — press `?` in the player)
-- Bookmarks (press `B`) with seek-bar markers, screenshot capture, "stats for nerds" overlay (codecs, buffer ahead, dropped frames, transcoder progress)
-- Audio-track switching (compatibility mode), previous/next, autoplay-next, ambient glow from the poster
+- Bookmarks (press `B`) with seek-bar markers, screenshot capture, "stats for nerds" overlay (codecs, buffer ahead, dropped frames, active decoder)
+- Audio-track switching (Movi engine, live — no restart), previous/next, autoplay-next, ambient glow from the poster
 - Browser capability diagnostics (Settings → Diagnostics) and friendly, specific error explanations
 
 ## How it works
 
 ```
-                        ┌─ Native path ─────────────────────────────┐
-                        │                                           ▼
-Google Drive ──Range──▶ │ <video src="…files/{id}?alt=media&key=…"> │
- (alt=media, 206)       └───────────────────────────────────────────┘
-
-                        ┌─ Compatibility path ──────────────────────┐
-Google Drive ──Range──▶ Mediabunny demux (UrlSource)                │
-                        → remux or WebCodecs re-encode              │
-                        → fragmented MP4 (onMoov/onMoof/onMdat)     ▼
-                        → MediaSource SourceBuffer → <video> ───────┘
+Google Drive ──Range──▶ MP4/WebM ──▶ native <video> streaming
+            (alt=media, 206 Partial Content)
+                │
+                └──▶ MKV ──▶ MoviPlayer (lazy-loaded, ~12 MB once)
+                             FFmpeg-WASM demuxer over Range
+                             → WebCodecs hardware decode (Auto)
+                             → FFmpeg WASM software decode (auto-fallback)
+                             → <canvas> + subtitle overlay
 ```
 
-Seeking in compatibility mode restarts the conversion at the target time with a trim — only a few Range reads near the
-new position, never a full download. Pausing suspends the transcoder (`pauseSignal`); resuming continues it.
+Seeking sends new Range reads at the target position — only a few requests near the playhead, never a full download.
+The Movi engine chunk downloads once on the first MKV play and is browser-cached after that.
 
 ## HEVC 10-bit reality check
 
-Browsers are inconsistent here — this app detects what yours can do (Settings → Diagnostics):
+Native browser HEVC support is inconsistent (works on Safari and some Chrome builds, missing on many Linux/Android
+Chrome setups) — so MKV files of any codec now go through the Movi engine instead:
 
-| Browser | Native HEVC MKV | Compatibility mode |
-|---|---|---|
-| Safari (macOS/iOS) | ✅ Best support | ✅ Remux usually works |
-| Chrome / Edge (Windows/macOS) | ⚠️ Depends on OS HEVC support/extensions | ✅ Remux or H.264 re-encode |
-| Chrome (Linux/Android) | ⚠️ Often no HEVC | ✅ H.264 re-encode (needs HW/WebCodecs) |
-| Firefox | ❌ Usually no HEVC decoder | ⚠️ H.264 re-encode only (HEVС decode may be unavailable → download fallback) |
+| Browser | HEVC 10-bit MKV |
+|---|---|
+| Chrome / Edge (any OS) | ✅ Hardware decode when available, **software WASM decode** otherwise (auto-fallback) |
+| Safari (macOS/iOS) | ✅ Same Movi engine (hardware preferred) |
+| Firefox | ✅ Software WASM decode |
 
-For 4K HEVC, H.264 re-encode at 720p/480p is the pragmatic choice on weaker machines. The player tells you exactly what failed instead of showing a black box.
+In the worst case you get a clear error with a one-click "Try software decoding" retry — never a silent black screen.
+For 4K HEVC, software decoding is CPU-heavy; hardware decode (Auto) is recommended where your browser supports it.
+The player's top bar shows which decoder is active, and Settings → Diagnostics probes your exact browser support.
 
 ## Quick start (local)
 
@@ -74,7 +78,7 @@ cp .env.example .env.local   # put your API key in VITE_DRIVE_API_KEY
 npm run dev                  # http://localhost:5173
 ```
 
-No key handy? Open the app → **Demo library** → the bundled public sample streams work instantly (and you can force Compatibility mode from the player settings to test the transcoder).
+No key handy? Open the app → **Demo library** → the bundled public sample streams work instantly through the native player.
 
 ## Getting a Google Drive API key (free, ~2 minutes)
 
@@ -111,7 +115,7 @@ This repo ships a ready workflow (`.github/workflows/deploy.yml`):
 | GitHub secret `API_GDRIVE` | Drive API key baked into the deployed build |
 | GitHub secret `DRIVE_FOLDER_ID` (optional) | Root folder opened on load |
 | `.env.local` → `VITE_DRIVE_API_KEY`, `VITE_DRIVE_FOLDER_ID` | Same, for local dev |
-| In-app **Settings** | Override key/folder locally, playback engine, transcode quality, subtitle style |
+| In-app **Settings** | Override key/folder locally, Movi decoder preference, subtitle style |
 
 ## Troubleshooting
 
@@ -121,9 +125,9 @@ This repo ships a ready workflow (`.github/workflows/deploy.yml`):
 | `404` / empty folder | Folder must be shared **Anyone with the link → Viewer**. Check the folder ID/link in Settings. |
 | `400 invalid API key` | Wrong key, or Drive API not enabled for that project. |
 | `429 quota` | Free quota is generous (millions of reads/day); wait a minute, and check **APIs & Services → Quotas**. |
-| Video plays but no sound / black screen in Compatibility mode | Open the stats overlay; try **H.264 re-encode** in player settings, or lower to 480p. Your browser may lack a HEVC *decoder* even when it has an encoder (common on Firefox/Linux). |
-| Transcode buffering a lot on 4K | Re-encode is realtime-CPU-bound. Use **720p/480p** output, close other tabs, or use Native on Safari/Chrome with HEVC. |
-| Subtitles missing | Sidecar must share the video's base name (e.g. `Movie.en.srt` next to `Movie.mkv`). Embedded MKV subs only show in Native mode when the browser supports the container. |
+| Black screen / frozen frame on an MKV | The Auto decoder retries in software automatically after ~3 s. You can also force it: player settings → Decoder → Software (WASM), or the HW/SW pill in the top bar. On 4K, prefer Auto (hardware) and close other tabs. |
+| Video stalls/buffers a lot | Software decoding is CPU-bound, especially 4K. Use Auto/hardware decode if your browser supports the codec, close other tabs, or download the file for local playback. |
+| Subtitles missing | Embedded MKV subtitles (incl. ASS) are rendered by the Movi engine automatically. Sidecars must share the video's base name (e.g. `Movie.en.srt` next to `Movie.mkv`). |
 | Screenshot button says CORS | Expected for some Drive files (canvas tainting). Playback is unaffected. |
 
 ## Project structure
@@ -132,14 +136,14 @@ This repo ships a ready workflow (`.github/workflows/deploy.yml`):
 src/
   lib/
     drive.ts          Drive API client (list/search/metadata, Range streaming URLs)
-    transcodeEngine.ts Mediabunny Conversion → fragmented MP4 → MediaSource engine
+    movi-player (npm) MoviPlayer engine — lazy-loaded for MKV playback (see VideoPlayer.tsx)
     mediaProbe.ts     Cheap Range-reads metadata probe (codecs/tracks/duration)
     capabilities.ts   Browser/MSE/WebCodecs capability detection + HEVC explainer
     subtitles.ts      SRT/ASS → WebVTT conversion + sidecar matching
     store.ts          zustand store (settings, watch history, bookmarks → localStorage)
     demoData.ts       Public sample videos for instant testing
   components/
-    VideoPlayer.tsx   Unified player (native + compatibility engines, gestures, shortcuts)
+    VideoPlayer.tsx   Unified player (native + Movi engines, gestures, shortcuts)
     PlayerPage.tsx    Player + Up Next + file details
     Library.tsx       Drive folder browser + Continue Watching
     SettingsModal.tsx Connection / playback / subtitles / diagnostics
@@ -148,9 +152,9 @@ src/
 
 ## Roadmap ideas
 
-- Optional server-side transcode proxy (e.g. a tiny Cloudflare Worker + ffmpeg) for perfect compatibility incl. Firefox and 4K
-- Embedded MKV subtitle extraction rendered as an overlay in compatibility mode (Mediabunny `SubtitleSink`)
+- Large-file (multi-GB / 4K) software-decode performance tuning
 - MKV chapters (EBML parsing) as seek-bar markers
+- Playlist/queue view in the player
 - Personal library mode via Google OAuth (private folders, no link-sharing)
 - Casting (Chromecast/AirPlay) in native mode
 
@@ -161,13 +165,15 @@ MIT — see [LICENSE](LICENSE). Your Drive files remain yours; this app never up
 
 ## Chrome on Linux & Android (primary target)
 
-Chrome builds vary: some demux Matroska (`.mkv`) natively, some don't, and HEVC support depends on the device. The app probes your exact Chrome (see **Settings -> Browser codec diagnostics**) and picks the fastest route that will work — native Range streaming when supported, otherwise the Compatibility stream started immediately (no failed attempts, no 12s watchdog wait). If a file has multi-language audio and your preferred language is not the default track, Compatibility mode is used automatically so the preferred audio is honoured:
+MKV files always use the Movi engine (lazy-loaded on first play) — no native-MKV guessing and no 12-second watchdog
+wait. The decoder starts in **Auto**: WebCodecs hardware decode when your Chrome build supports the codec, and an
+automatic retry with the FFmpeg WASM **software decoder** if playback stalls within ~3 seconds. That covers the
+classic failure cases (HEVC 10-bit on Linux Chrome without a hardware HEVC decoder, Opus audio, AV1) with one path:
 
-- **H.264 + AAC (`.mkv`)** — packet-copy remux to fragmented MP4. Instant start, original quality, minimal data.
-- **AV1 + AAC (`.mkv`)** — packet-copy remux (Chrome decodes AV1 in software/hardware).
-- **HEVC 10-bit + Opus (`.mkv`)** — packet-copy remux when the device exposes an HEVC decoder to MSE (most Android phones do; on Linux it depends on the Chrome build/hardware). Otherwise the app live-decodes and re-encodes to H.264 when a WebCodecs HEVC decoder exists, or shows a clear message instead of a black screen. Check **Settings -> Browser codec diagnostics** on your machine to see exactly which paths your Chrome supports.
-- **Audio** — AAC is copied; Opus is copied when Chrome's MSE supports Opus-in-MP4, otherwise transcoded to AAC automatically. Your preferred audio language (Settings, Hindi first by default) is selected by language tag — including automatically choosing Compatibility mode over native playback when native would ignore it.
-- **Android extras** — lock-screen/notification media controls (Media Session API), screen wake-lock while playing, and picture-in-picture.
+- **H.264/AV1/HEVC (`.mkv`)** — demuxed in-browser over Range; decoded by hardware where possible, software otherwise.
+- **Audio** — all tracks are switchable live; your preferred audio language (Settings, Hindi first by default) and
+  English subtitles are applied automatically after load.
+- **Android extras** — lock-screen/notification media controls (Media Session API), screen wake-lock while playing, and picture-in-picture (via a canvas capture stream).
 
 
 ## Hiding the API key behind a Cloudflare Worker

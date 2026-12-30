@@ -169,9 +169,8 @@ export default function PlayerPage({ file, siblings, sidecars, onBack, onPlayFil
             <p className="mt-3 text-xs leading-relaxed text-zinc-500">
               {embeddedSubCount > 0 ? (
                 <>
-                  This file contains {embeddedSubCount} embedded subtitle track(s). Browsers can't render embedded ASS in the
-                  compatibility player, so for subtitles in every mode (with your chosen styling), add a same-named sidecar next to
-                  the video in Drive (e.g. <span className="text-zinc-300">Movie.2024.en.srt</span>). SRT, WebVTT and ASS sidecars are supported.
+                  This file contains {embeddedSubCount} embedded subtitle track(s) — the Movi engine renders them (including ASS)
+                  automatically. A same-named <span className="text-zinc-300">.srt / .vtt / .ass</span> sidecar in Drive also works.
                 </>
               ) : (
                 <>
