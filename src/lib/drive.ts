@@ -161,8 +161,10 @@ export function webViewUrl(driveId: string): string {
 }
 
 /** Google Drive's own preview player embed URL (server-transcoded playback). */
-export function previewEmbedUrl(driveId: string, minimal = false): string {
-  return `https://drive.google.com/file/d/${driveId}/preview?autoplay=1${minimal ? '&rm=minimal' : ''}`;
+export function previewEmbedUrl(driveId: string, minimal = false, autoplay = true): string {
+  const base = `https://drive.google.com/file/d/${driveId}/preview`;
+  const params = [autoplay ? 'autoplay=1' : '', minimal ? 'rm=minimal' : ''].filter(Boolean);
+  return params.length ? `${base}?${params.join('&')}` : base;
 }
 
 export async function fetchDriveText(apiKey: string, driveId: string): Promise<string> {

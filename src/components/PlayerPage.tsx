@@ -69,14 +69,18 @@ export default function PlayerPage({ file, siblings, sidecars, onBack, onPlayFil
     return () => window.removeEventListener('keydown', onKey);
   }, [lightsOff]);
 
-  // Close the "more actions" menu on outside clicks.
+  // Close the "more actions" menu on outside clicks/taps.
   useEffect(() => {
     if (!actionsOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: Event) => {
       if (!(e.target as HTMLElement).closest('[data-watch-actions]')) setActionsOpen(false);
     };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
   }, [actionsOpen]);
 
   useEffect(() => {

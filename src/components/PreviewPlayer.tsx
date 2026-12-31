@@ -66,12 +66,17 @@ export default function PreviewPlayer({
   const setSettings = useAppStore((s) => s.setSettings);
   const addRecent = useAppStore((s) => s.addRecent);
   const isDrive = file.source === 'drive' && Boolean(file.driveId);
-  const src = isDrive ? previewEmbedUrl(file.driveId as string, settings.previewMinimal) : (file.directUrl ?? '');
+  const isTouchMode = useRef(
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+    (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches),
+  ).current;
+  // Auto-hide is a mouse-idle behaviour: it arms only once a real mouse/pen
+  // has moved (pointerType mouse/pen). Touch taps never arm it, on any phone
+  // browser — so the bars can never vanish and strand themselves.
+  const mouseSeenRef = useRef(false);
+  const src = isDrive ? previewEmbedUrl(file.driveId as string, settings.previewMinimal, !isTouchMode) : (file.directUrl ?? '');
 
   const wrapRef = useRef<HTMLDivElement>(null);
-  const isCoarsePointer = useRef(
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
-  ).current;
   const dimTimerRef = useRef<number | undefined>(undefined);
   const [theater, setTheater] = useState(settings.defaultTheater);
   const [isFs, setIsFs] = useState(false);
@@ -81,6 +86,7 @@ export default function PreviewPlayer({
   const [reloadTick, setReloadTick] = useState(0);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [barsHidden, setBarsHidden] = useState(false);
+  const [showStuckChip, setShowStuckChip] = useState(false);
   const [demoError, setDemoError] = useState(false);
 
   // Track "recently opened" (Google's player exposes no position API).
@@ -97,6 +103,7 @@ export default function PreviewPlayer({
     setDemoError(false);
     setOverflowOpen(false);
     setBarsHidden(false);
+    setShowStuckChip(false);
     const started = Date.now();
     const tick = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
     const t = window.setTimeout(() => setSlow(true), 30000);
@@ -105,6 +112,19 @@ export default function PreviewPlayer({
       window.clearTimeout(t);
     };
   }, [src, reloadTick]);
+
+  // Touch-device safety net: if the preview area is still black ~10s after
+  // loading (autoplay refused by the phone browser), offer a one-tap reload
+  // (which loads without autoplay, so Drive's own play button appears).
+  useEffect(() => {
+    if (!isTouchMode || !isDrive || !loaded) return;
+    const show = window.setTimeout(() => setShowStuckChip(true), 10000);
+    const hide = window.setTimeout(() => setShowStuckChip(false), 22000);
+    return () => {
+      window.clearTimeout(show);
+      window.clearTimeout(hide);
+    };
+  }, [isTouchMode, isDrive, loaded, src, reloadTick]);
 
   useEffect(() => {
     const onFs = () => setIsFs(Boolean(document.fullscreenElement));
@@ -140,11 +160,28 @@ export default function PreviewPlayer({
     if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
     // Touch devices: taps land inside the cross-origin iframe and never reach
     // this wrapper, so auto-hiding would strand the controls. Keep them up.
-    if (isCoarsePointer) return;
+    if (isTouchMode || !mouseSeenRef.current) return;
     if (loaded && !overflowOpen) {
       dimTimerRef.current = window.setTimeout(() => setBarsHidden(true), 2800);
     }
-  }, [loaded, overflowOpen, isCoarsePointer]);
+  }, [loaded, overflowOpen, isTouchMode]);
+
+  // Genuine mouse/pen movement anywhere on the page arms the auto-hide timer
+  // (touch pointer events and compatibility mouse events do not).
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+        mouseSeenRef.current = true;
+        pokeBars();
+      }
+    };
+    window.addEventListener('pointermove', onPointer);
+    window.addEventListener('pointerdown', onPointer);
+    return () => {
+      window.removeEventListener('pointermove', onPointer);
+      window.removeEventListener('pointerdown', onPointer);
+    };
+  }, [pokeBars]);
 
   useEffect(() => {
     pokeBars();
@@ -206,14 +243,19 @@ export default function PreviewPlayer({
     return () => window.removeEventListener('keydown', onKey);
   }, [prevFile, nextFile, onPlayFile, toggleFullscreen, reload, toggleMinimal, onToggleLightsOff, pokeBars]);
 
-  // Close the mobile overflow menu on outside clicks.
+  // Close the mobile overflow menu on outside clicks/taps — it must never
+  // stay open covering the video.
   useEffect(() => {
     if (!overflowOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: Event) => {
       if (!(e.target as HTMLElement).closest('[data-player-overflow]')) setOverflowOpen(false);
     };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
   }, [overflowOpen]);
 
   // Media Session: metadata + prev/next track actions (Android lock screen).
@@ -240,7 +282,7 @@ export default function PreviewPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file, prevFile, nextFile]);
 
-  const popOutHref = isDrive ? previewEmbedUrl(file.driveId as string, settings.previewMinimal) : src;
+  const popOutHref = isDrive ? previewEmbedUrl(file.driveId as string, settings.previewMinimal, !isTouchMode) : src;
   const driveViewHref = file.webViewLink ?? (file.driveId ? webViewUrl(file.driveId) : undefined);
   const barCls = cx('transition-opacity duration-300', barsHidden ? 'pointer-events-none opacity-0' : 'opacity-100');
   const loadStep = elapsed < 4 ? 0 : elapsed < 30 ? 1 : 2;
@@ -264,7 +306,7 @@ export default function PreviewPlayer({
         isFs
           ? 'h-full w-full'
           : theater
-            ? 'aspect-video left-1/2 z-20 w-[100vw] max-w-[1720px] -translate-x-1/2'
+            ? 'aspect-video z-20 mx-auto w-full max-w-[1720px] lg:relative lg:left-1/2 lg:w-[100vw] lg:-translate-x-1/2'
             : 'aspect-video w-[min(100%,calc((100dvh-7.5rem)*16/9))]',
         !isFs && !theater ? 'rounded-none ring-1 ring-white/15 sm:rounded-xl' : '',
         lightsOff && !isFs && 'ring-white/30',
@@ -391,7 +433,7 @@ export default function PreviewPlayer({
           (pointer over the cross-origin iframe never reaches us). */}
       <div
         aria-hidden
-        className="absolute inset-x-0 top-0 z-20 h-8 [@media(pointer:coarse)]:hidden"
+        className="absolute inset-x-0 top-0 z-20 h-8 [@media(pointer:coarse)]:hidden [@media(hover:none)]:hidden"
         onMouseEnter={pokeBars}
         onMouseMove={pokeBars}
       />
@@ -479,8 +521,19 @@ export default function PreviewPlayer({
         </div>
       </div>
 
+      {/* Touch stuck-screen recovery */}
+      {isTouchMode && isDrive && showStuckChip && (
+        <button
+          type="button"
+          onClick={() => { setShowStuckChip(false); reload(); }}
+          className="absolute bottom-14 left-3 z-30 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 backdrop-blur animate-fade-in"
+        >
+          <RefreshCw className="h-3.5 w-3.5" /> Black screen? Reload player
+        </button>
+      )}
+
       {/* Bottom hint */}
-      <div className={cx('pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-8 [@media(pointer:coarse)]:hidden', barCls)}>
+      <div className={cx('pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-8 [@media(pointer:coarse)]:hidden [@media(hover:none)]:hidden', barCls)}>
         <p className="text-[11px] leading-snug text-zinc-300">
           {isDrive
             ? 'Audio tracks, subtitles & quality: use the gear menu inside the preview player.'
