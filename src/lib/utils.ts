@@ -109,8 +109,29 @@ export function guessSubtitleLang(name: string): string {
 export function prettyTitle(name: string): string {
   return stripExt(name)
     .replace(/[._]+/g, ' ')
+    .replace(/^(?:copy of\s+)+/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+/**
+ * True when the app is being run locally (localhost / 127.x / LAN IP / any
+ * IP literal / any explicit port / file://). On public hosting (a domain
+ * with no port) settings stay hidden because the API key is baked in at
+ * build time / served by the proxy.
+ */
+export function isLocalHost(): boolean {
+  try {
+    const { hostname, port } = window.location;
+    if (!hostname) return true;
+    if (port) return true;
+    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') return true;
+    if (hostname.endsWith('.local')) return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return true;
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, waitMs: number) {

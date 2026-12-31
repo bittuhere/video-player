@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle, Captions, ChevronLeft, ChevronRight, Film, FolderOpen, History, KeyRound,
-  LayoutGrid, List, MonitorPlay, Play, RefreshCw, Search, Shuffle, Star, X,
+  LayoutGrid, List, Play, RefreshCw, Shuffle, Star, X,
 } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import type { DriveFileItem, SortKey } from '../lib/drive';
@@ -11,24 +11,21 @@ import {
   toPlayable, toSidecar,
 } from '../lib/drive';
 import type { PlayableFile, SidecarSubtitle } from '../lib/types';
-import { FolderCard, VideoCard } from './VideoCard';
+import { FolderCard, VideoCard, VideoRow } from './VideoCard';
 import { baseNameKey } from '../lib/subtitles';
+import { rankItems } from '../lib/smartSearch';
 import { cx, extOf, formatBytes, formatDuration, prettyTitle, timeAgo } from '../lib/utils';
 
 interface LibraryProps {
   onPlay: (file: PlayableFile, siblings: PlayableFile[], sidecars: SidecarSubtitle[]) => void;
   onOpenSettings: () => void;
-  onOpenDemo: () => void;
+  /** Search text owned by the app bar; `tick` changes whenever it should be applied. */
+  searchSignal?: { text: string; tick: number };
+  /** Called when the library itself clears the search (folder nav, empty-state button). */
+  onClearSearch?: () => void;
 }
 
-const SORTS: Array<{ key: SortKey; label: string }> = [
-  { key: 'name', label: 'Name A–Z' },
-  { key: 'modified', label: 'Recently modified' },
-  { key: 'size', label: 'Size (largest)' },
-  { key: 'created', label: 'Date added' },
-];
-
-export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryProps) {
+export default function Library({ onPlay, onOpenSettings, searchSignal, onClearSearch }: LibraryProps) {
   const settings = useAppStore((s) => s.settings);
   const recents = useAppStore((s) => s.recents);
   const favorites = useAppStore((s) => s.favorites);
@@ -47,25 +44,25 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [searchInput, setSearchInput] = useState('');
+  const [, setSearchInput] = useState(searchSignal?.text ?? '');
+
+  useEffect(() => {
+    const text = searchSignal?.text ?? '';
+    setSearchInput(text);
+    setSearch(text.trim());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchSignal?.tick]);
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>(() =>
-    SORTS.some((s) => s.key === settings.librarySort) ? (settings.librarySort as SortKey) : 'name',
-  );
+  // Always A–Z, everywhere.
+  const sort: SortKey = 'name';
   const [view, setView] = useState<'grid' | 'list'>(() => (settings.libraryView === 'list' ? 'list' : 'grid'));
   const [formatFilter, setFormatFilter] = useState<string>('all');
   const [subtitlesOnly, setSubtitlesOnly] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
   const recentRailRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const loadSeq = useRef(0);
-
-  useEffect(() => {
-    const t = setTimeout(() => setSearch(searchInput.trim()), 450);
-    return () => clearTimeout(t);
-  }, [searchInput]);
 
   // Friendly root folder name.
   useEffect(() => {
@@ -83,7 +80,31 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
     const ctrl = new AbortController();
     setLoading(true);
     setError(null);
-    listFolder(apiKey, currentId, { search: search || undefined, sort, signal: ctrl.signal })
+    if (search) {
+      // Natural-language search runs client-side: fetch the (bounded) folder
+      // unfiltered, then rank with the smart-search scorer.
+      void (async () => {
+        const all: DriveFileItem[] = [];
+        let token: string | undefined;
+        let pages = 0;
+        do {
+          const r = await listFolder(apiKey, currentId, { sort: 'name', pageToken: token, signal: ctrl.signal });
+          all.push(...r.files);
+          token = r.nextPageToken;
+          pages += 1;
+        } while (token && pages < 20 && !ctrl.signal.aborted);
+        if (loadSeq.current !== seq) return;
+        setItems(rankItems(search, all, (i) => i.name).map((x) => x.item));
+        setNextToken(undefined);
+        setLoading(false);
+      })().catch((e: unknown) => {
+        if (ctrl.signal.aborted || loadSeq.current !== seq) return;
+        setError(e instanceof Error ? e.message : String(e));
+        setLoading(false);
+      });
+      return () => ctrl.abort();
+    }
+    listFolder(apiKey, currentId, { sort, signal: ctrl.signal })
       .then((r) => {
         if (loadSeq.current !== seq) return;
         setItems(r.files);
@@ -112,20 +133,6 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoadingMore(false));
   };
-
-  // "/" focuses search (unless already typing somewhere).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-      e.preventDefault();
-      searchRef.current?.focus();
-      searchRef.current?.select();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -177,15 +184,6 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
   );
 
   const filterActive = formatFilter !== 'all' || subtitlesOnly || favoritesOnly;
-  const loadedBytes = useMemo(
-    () => videos.reduce((sum, v) => sum + (v.size ? Number(v.size) || 0 : 0), 0),
-    [videos],
-  );
-  const loadedDuration = useMemo(
-    () => videos.reduce((sum, v) => sum + (v.videoMediaMetadata?.durationMillis ? Number(v.videoMediaMetadata.durationMillis) / 1000 : 0), 0),
-    [videos],
-  );
-
   const playItem = (item: DriveFileItem) => {
     const file = toPlayable(item, currentId);
     addRecent(file);
@@ -205,7 +203,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
   const openContinue = (file: PlayableFile) => {
     const basic = () => onPlay(file, [file], []);
     if (!hasCreds || !file.folderId) { basic(); return; }
-    listFolder(apiKey, file.folderId, { pageSize: 100 })
+    listFolder(apiKey, file.folderId, { pageSize: 100, sort: 'name' })
       .then((r) => {
         const vids = r.files.filter((i) => !isFolderItem(i) && isVideoItem(i)).map((i) => toPlayable(i, file.folderId));
         const subs = r.files.filter((i) => !isFolderItem(i) && subtitleExtOf(i)).map((i) => toSidecar(i, apiKey));
@@ -218,6 +216,10 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
     () => recents.filter((r) => r.file.source === 'drive').slice(0, 10),
     [recents],
   );
+  const sortedFavorites = useMemo(
+    () => [...favorites].sort((a, b) => prettyTitle(a.file.name).localeCompare(prettyTitle(b.file.name))),
+    [favorites],
+  );
   const atRoot = stack.length === 1 && !search;
 
   const openFolder = (item: DriveFileItem) => {
@@ -225,51 +227,11 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
     setStack((s) => [...s, { id, name: item.name }]);
     setSearchInput('');
     setSearch('');
+    onClearSearch?.();
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] px-4 pb-24 pt-4 sm:px-6 md:pb-16">
-      {hasCreds && (
-        <section className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-rose-950/60 via-zinc-900 to-zinc-950 p-5 ring-1 ring-white/10 sm:p-6">
-          <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-rose-600/20 blur-3xl" />
-          <div aria-hidden className="pointer-events-none absolute -bottom-28 left-1/3 h-56 w-56 rounded-full bg-amber-500/10 blur-3xl" />
-          <div className="relative flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0 max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-rose-300">Google Drive library</p>
-              <h1 className="mt-1 truncate text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                {prettyTitle(stack[stack.length - 1]?.name ?? 'Library')}
-              </h1>
-              <p className="mt-1.5 text-sm text-zinc-400">
-                {videos.length} video{videos.length === 1 ? '' : 's'}
-                <> · {folders.length} folder{folders.length === 1 ? '' : 's'}</>
-                {subItems.length > 0 && <> · {subItems.length} subtitle{subItems.length === 1 ? '' : 's'}</>}
-                {loadedBytes > 0 && <> · {formatBytes(loadedBytes)} loaded</>}
-                {loadedDuration > 0 && <> · {formatDuration(loadedDuration)} of video</>}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={playRandom}
-                disabled={!visibleVideos.length}
-                className="flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-rose-950/40 transition hover:bg-rose-500 disabled:opacity-50"
-              >
-                <Shuffle className="h-4 w-4" /> Shuffle play
-              </button>
-              {recentEntries[0] && (
-                <button
-                  type="button"
-                  onClick={() => openContinue(recentEntries[0].file)}
-                  className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/20"
-                >
-                  <History className="h-4 w-4" /> Continue latest
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
+    <div className="w-full px-4 pb-24 pt-4 sm:px-6 md:pb-16">
       {/* Header row: breadcrumbs + actions */}
       <div className="flex flex-wrap items-center gap-2">
         <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-sm" aria-label="Breadcrumb">
@@ -301,43 +263,12 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
 
       {/* Toolbar */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label className="relative min-w-[180px] flex-1 sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-          <input
-            ref={searchRef}
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search this folder by name…"
-            className="h-10 w-full rounded-full bg-zinc-900 pl-9 pr-8 text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-500 focus:ring-rose-500"
-          />
-          {!searchInput && <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 lg:block">/</kbd>}
-          {searchInput && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => setSearchInput('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </label>
-        <select
-          value={sort}
-          onChange={(e) => { const v = e.target.value as SortKey; setSort(v); setSettings({ librarySort: v }); }}
-          className="h-10 rounded-full bg-zinc-900 px-3 text-sm text-zinc-200 ring-1 ring-white/10 outline-none focus:ring-rose-500"
-          aria-label="Sort"
-        >
-          {SORTS.map((s) => (
-            <option key={s.key} value={s.key}>{s.label}</option>
-          ))}
-        </select>
-        <div className="ml-auto flex overflow-hidden rounded-full ring-1 ring-white/10">
+        <div className="flex overflow-hidden rounded-full ring-1 ring-white/10">
           <button
             type="button"
             aria-label="Grid view"
             onClick={() => { setView('grid'); setSettings({ libraryView: 'grid' }); }}
-            className={cx('flex h-10 w-10 items-center justify-center transition', view === 'grid' ? 'bg-rose-600 text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800')}
+            className={cx('flex h-9 w-10 items-center justify-center transition', view === 'grid' ? 'bg-white text-black' : 'bg-white/10 text-zinc-200 hover:bg-white/20')}
           >
             <LayoutGrid className="h-4 w-4" />
           </button>
@@ -345,15 +276,23 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             type="button"
             aria-label="List view"
             onClick={() => { setView('list'); setSettings({ libraryView: 'list' }); }}
-            className={cx('flex h-10 w-10 items-center justify-center transition', view === 'list' ? 'bg-rose-600 text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800')}
+            className={cx('flex h-9 w-10 items-center justify-center transition', view === 'list' ? 'bg-white text-black' : 'bg-white/10 text-zinc-200 hover:bg-white/20')}
           >
             <List className="h-4 w-4" />
           </button>
         </div>
+        <button
+          type="button"
+          onClick={playRandom}
+          disabled={!visibleVideos.length}
+          className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-sm font-medium text-zinc-100 transition hover:bg-white/20 disabled:opacity-50"
+        >
+          <Shuffle className="h-4 w-4" /> Shuffle play
+        </button>
       </div>
 
       {hasCreds && (
-        <div className="ndp-scroll-x mt-3 flex items-center gap-2 overflow-x-auto pb-1" aria-label="Quick filters">
+        <div className="ndp-scroll-x sticky top-14 z-20 -mx-4 flex items-center gap-2 overflow-x-auto bg-[#0f0f0f]/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6" aria-label="Quick filters">
           {[
             { key: 'all', label: 'All formats' },
             { key: 'mkv', label: 'MKV' },
@@ -367,8 +306,8 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
               aria-pressed={formatFilter === f.key}
               onClick={() => setFormatFilter(f.key)}
               className={cx(
-                'shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold ring-1 transition',
-                formatFilter === f.key ? 'bg-rose-600 text-white ring-rose-500' : 'bg-zinc-900 text-zinc-300 ring-white/10 hover:bg-zinc-800',
+                'shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium transition',
+                formatFilter === f.key ? 'bg-white text-black' : 'bg-white/10 text-zinc-100 hover:bg-white/20',
               )}
             >
               {f.label}
@@ -379,8 +318,8 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             aria-pressed={subtitlesOnly}
             onClick={() => setSubtitlesOnly((v) => !v)}
             className={cx(
-              'flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold ring-1 transition',
-              subtitlesOnly ? 'bg-emerald-600 text-white ring-emerald-500' : 'bg-zinc-900 text-zinc-300 ring-white/10 hover:bg-zinc-800',
+              'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition',
+              subtitlesOnly ? 'bg-white text-black' : 'bg-white/10 text-zinc-100 hover:bg-white/20',
             )}
           >
             <Captions className="h-3.5 w-3.5" /> Subtitled
@@ -390,8 +329,8 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             aria-pressed={favoritesOnly}
             onClick={() => setFavoritesOnly((v) => !v)}
             className={cx(
-              'flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold ring-1 transition',
-              favoritesOnly ? 'bg-amber-400 text-zinc-950 ring-amber-300' : 'bg-zinc-900 text-zinc-300 ring-white/10 hover:bg-zinc-800',
+              'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition',
+              favoritesOnly ? 'bg-white text-black' : 'bg-white/10 text-zinc-100 hover:bg-white/20',
             )}
           >
             <Star className={cx('h-3.5 w-3.5', favoritesOnly && 'fill-current')} /> Favourites{favoriteKeys.size ? ` (${favoriteKeys.size})` : ''}
@@ -431,13 +370,6 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
                 <button type="button" onClick={onOpenSettings} className="rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500">
                   Add API key
                 </button>
-                <button
-                  type="button"
-                  onClick={onOpenDemo}
-                  className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 hover:bg-white/20"
-                >
-                  <MonitorPlay className="h-4 w-4" /> Try the demo library first
-                </button>
               </div>
             </div>
           </div>
@@ -469,7 +401,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
             <span className="text-xs font-medium text-zinc-500">{favorites.length} saved</span>
           </h2>
           <div className="ndp-scroll-x mt-3 flex gap-4 overflow-x-auto pb-2">
-            {favorites.slice(0, 12).map((entry) => (
+            {sortedFavorites.slice(0, 12).map((entry) => (
               <article key={entry.key} className="group relative w-52 shrink-0 sm:w-56">
                 <button type="button" onClick={() => openContinue(entry.file)} className="block w-full text-left">
                   <div className="relative aspect-video overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10 transition group-hover:ring-amber-400/60">
@@ -573,7 +505,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
       )}
 
       {loading ? (
-        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="mt-4 grid grid-cols-1 gap-x-4 gap-y-10 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {Array.from({ length: 10 }).map((_, i) => (
             <div key={i}>
               <div className="aspect-video animate-shimmer rounded-xl bg-zinc-900" />
@@ -589,13 +521,13 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
               <FolderOpen className="h-14 w-14 text-zinc-700" />
               <p className="text-zinc-300">{search ? `No files match “${search}” in this folder.` : 'This folder is empty.'}</p>
               {search && (
-                <button type="button" onClick={() => setSearchInput('')} className="rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white ring-1 ring-white/15 hover:bg-white/20">
+                <button type="button" onClick={() => { setSearchInput(''); setSearch(''); onClearSearch?.(); }} className="rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white ring-1 ring-white/15 hover:bg-white/20">
                   Clear search
                 </button>
               )}
             </div>
           ) : view === 'grid' ? (
-            <motion.div layout className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            <motion.div layout className="mt-4 grid grid-cols-1 gap-x-4 gap-y-10 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {folders.map((f, i) => (
                 <motion.div key={f.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.25 }}>
                   <FolderCard name={f.name} onOpen={() => openFolder(f)} />
@@ -626,47 +558,33 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
               })}
             </motion.div>
           ) : (
-            <div className="mt-4 divide-y divide-white/5 overflow-hidden rounded-2xl bg-zinc-900/60 ring-1 ring-white/10">
+            <div className="mt-4 flex max-w-5xl flex-col gap-5">
               {folders.map((f) => (
-                <button key={f.id} type="button" onClick={() => openFolder(f)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/5">
-                  <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-800">
-                    <FolderOpen className="h-5 w-5 text-amber-400" />
+                <button key={f.id} type="button" onClick={() => openFolder(f)} className="group flex w-full items-center gap-4 text-left">
+                  <span className="relative flex aspect-video w-[160px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/5 transition group-hover:ring-white/20 sm:w-[300px]">
+                    <FolderOpen className="h-10 w-10 text-amber-400" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-zinc-100">{f.name}</span>
-                    <span className="text-xs text-zinc-500">Folder</span>
+                    <span className="block truncate text-base font-medium text-zinc-100 sm:text-lg">{f.name}</span>
+                    <span className="text-xs text-zinc-400">Folder</span>
                   </span>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
                 </button>
               ))}
               {visibleVideos.length === 0 && filterActive && (
-                <p className="px-4 py-8 text-center text-sm text-zinc-500">No videos match the current filters.</p>
+                <p className="py-8 text-center text-sm text-zinc-500">No videos match the current filters.</p>
               )}
               {visibleVideos.map((v) => {
                 const pf = toPlayable(v, currentId);
                 const rid = resolveItem(v).id;
                 return (
-                  <button key={v.id} type="button" onClick={() => playItem(v)} className="group flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/5">
-                    <span className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800">
-                      {pf.thumbnail ? <img src={pf.thumbnail} alt="" className="h-full w-full object-cover" loading="lazy" /> : <Film className="h-5 w-5 text-zinc-500" />}
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition group-hover:opacity-100">
-                        <Play className="h-4 w-4 fill-white text-white" />
-                      </span>
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-zinc-100">{prettyTitle(v.name)}</span>
-                      <span className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
-                        <span>{[pf.durationSec ? formatDuration(pf.durationSec) : null, pf.sizeBytes ? formatBytes(pf.sizeBytes) : null, pf.width && pf.height ? `${pf.width}×${pf.height}` : null].filter(Boolean).join(' · ')}</span>
-                        {videoHasSubtitles(v) && (
-                          <span className="flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-px text-[10px] font-bold text-emerald-300"><Captions className="h-3 w-3" /> CC</span>
-                        )}
-                        {favoriteKeys.has(rid) && (
-                          <span className="flex items-center gap-0.5 rounded bg-amber-400/15 px-1 py-px text-[10px] font-bold text-amber-300"><Star className="h-3 w-3 fill-current" /> Favourite</span>
-                        )}
-                      </span>
-                    </span>
-                    <ChevronRight className="h-4 w-4 text-zinc-600" />
-                  </button>
+                  <VideoRow
+                    key={v.id}
+                    file={pf}
+                    onPlay={() => playItem(v)}
+                    isFavorite={favoriteKeys.has(rid)}
+                    onToggleFavorite={(f) => toggleFavorite(f)}
+                    hasSubtitles={videoHasSubtitles(v)}
+                  />
                 );
               })}
             </div>
@@ -679,7 +597,7 @@ export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryP
                 type="button"
                 onClick={loadMore}
                 disabled={loadingMore}
-                className="rounded-full bg-rose-600 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+                className="h-10 rounded-full bg-white px-5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-60"
               >
                 {loadingMore ? 'Loading…' : 'Load more'}
               </button>

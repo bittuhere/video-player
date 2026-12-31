@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   previewMinimal: false,
   defaultTheater: false,
   libraryView: 'grid',
-  dimPlayerBars: false,
+  dimPlayerBars: true,
   keepScreenAwake: false,
 };
 
@@ -31,8 +31,9 @@ function loadPersisted(): Persisted {
     const parsed = JSON.parse(raw) as Partial<Persisted>;
     return {
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-      recents: Array.isArray(parsed.recents) ? parsed.recents : [],
-      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      // Demo entries from older builds are filtered out (demo library removed).
+      recents: (Array.isArray(parsed.recents) ? parsed.recents : []).filter((r) => r.file?.source !== 'demo'),
+      favorites: (Array.isArray(parsed.favorites) ? parsed.favorites : []).filter((f) => f.file?.source !== 'demo'),
     };
   } catch {
     return fallback;

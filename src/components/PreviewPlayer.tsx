@@ -77,7 +77,7 @@ export default function PreviewPlayer({
   const [elapsed, setElapsed] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const [overflowOpen, setOverflowOpen] = useState(false);
-  const [barsDim, setBarsDim] = useState(false);
+  const [barsHidden, setBarsHidden] = useState(false);
   const [demoError, setDemoError] = useState(false);
 
   // Track "recently opened" (Google's player exposes no position API).
@@ -93,10 +93,10 @@ export default function PreviewPlayer({
     setElapsed(0);
     setDemoError(false);
     setOverflowOpen(false);
-    setBarsDim(false);
+    setBarsHidden(false);
     const started = Date.now();
     const tick = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
-    const t = window.setTimeout(() => setSlow(true), 7000);
+    const t = window.setTimeout(() => setSlow(true), 30000);
     return () => {
       window.clearInterval(tick);
       window.clearTimeout(t);
@@ -119,13 +119,14 @@ export default function PreviewPlayer({
 
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
+  // YouTube-style: bars auto-hide after a short idle; any activity brings them back.
   const pokeBars = useCallback(() => {
-    setBarsDim(false);
+    setBarsHidden(false);
     if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
-    if (settings.dimPlayerBars && loaded) {
-      dimTimerRef.current = window.setTimeout(() => setBarsDim(true), 3500);
+    if (loaded && !overflowOpen) {
+      dimTimerRef.current = window.setTimeout(() => setBarsHidden(true), 2800);
     }
-  }, [settings.dimPlayerBars, loaded]);
+  }, [loaded, overflowOpen]);
 
   useEffect(() => {
     pokeBars();
@@ -223,11 +224,8 @@ export default function PreviewPlayer({
 
   const popOutHref = isDrive ? previewEmbedUrl(file.driveId as string, settings.previewMinimal) : src;
   const driveViewHref = file.webViewLink ?? (file.driveId ? webViewUrl(file.driveId) : undefined);
-  const barCls = cx(
-    'transition-opacity duration-300',
-    barsDim ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : 'opacity-100',
-  );
-  const loadStep = elapsed < 2 ? 0 : elapsed < 7 ? 1 : 2;
+  const barCls = cx('transition-opacity duration-300', barsHidden ? 'pointer-events-none opacity-0' : 'opacity-100');
+  const loadStep = elapsed < 4 ? 0 : elapsed < 30 ? 1 : 2;
   const loadSteps = isDrive
     ? ['Contacting Google Drive', 'Preparing the preview', 'Ready to watch']
     : ['Contacting the demo host', 'Buffering the stream', 'Ready to watch'];
@@ -247,7 +245,7 @@ export default function PreviewPlayer({
         overflowOpen ? 'overflow-visible' : 'overflow-hidden',
         isFs ? 'h-full' : 'aspect-video',
         theater && !isFs && 'left-1/2 z-20 w-[100vw] max-w-[1720px] -translate-x-1/2',
-        theater && !isFs ? '' : 'rounded-[1.35rem] ring-1 ring-white/15',
+        theater && !isFs ? '' : 'rounded-xl ring-1 ring-white/15',
         lightsOff && !isFs && 'ring-white/30',
       )}
     >
@@ -266,6 +264,7 @@ export default function PreviewPlayer({
           key={`${src}-${reloadTick}`}
           src={src}
           controls
+          autoPlay
           playsInline
           preload="metadata"
           poster={file.thumbnail}
@@ -367,8 +366,21 @@ export default function PreviewPlayer({
         </div>
       )}
 
+      {/* Wake zone: mouse entering the top edge brings the bars back
+          (pointer over the cross-origin iframe never reaches us). */}
+      <div
+        aria-hidden
+        className="absolute inset-x-0 top-0 z-20 h-8"
+        onMouseEnter={pokeBars}
+        onMouseMove={pokeBars}
+      />
+
       {/* Top bar */}
-      <div className={cx('absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-3 py-2.5', barCls)}>
+      <div
+        className={cx('absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-3 py-2.5', barCls)}
+        onMouseEnter={() => { if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current); setBarsHidden(false); }}
+        onMouseLeave={pokeBars}
+      >
         <div className="flex items-center gap-1.5 sm:gap-2">
           {onBack && (
             <IconBtn title="Back to library" onClick={onBack}>

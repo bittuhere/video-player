@@ -11,9 +11,11 @@ library experience: browsing, search, sorting, file details, up-next, theater/fu
 ## Features
 
 **Library**
-- Folder browsing with breadcrumbs, subfolders, server-side search, sorting (**Name A–Z by default**), grid/list views, pagination ("load more")
+- Folder browsing with breadcrumbs and subfolders; items are **always shown A–Z** (library, favourites, queue); grid/list views, auto load-more pagination
+- **Smart search**: type naturally (“Demon slayer episode 1”) and a small fuzzy scorer finds `S2 E01 - 720p - Demon Slayer.mkv` — token similarity (typo-tolerant), phrase matching, and season/episode intent parsing (S02E01, 2x01, “Season 2 Episode 1”, …)
+- Displayed titles strip Drive’s “Copy of ” prefix automatically
 - Drive thumbnails, duration/resolution/size badges, `MKV`/`MP4` format chips, **CC badge** when a matching subtitle file sits beside the video
-- Hero header with folder stats (videos, subtitles, loaded size, total duration), **Shuffle play** and **Continue latest**
+- YouTube-style home feed: sticky filter chips, **Shuffle play**, collapsible guide sidebar (Home / Favourites / History), app-bar search
 - Quick filters (format, subtitled-only, favourites-only), **favourite stars** on every card with a Favourites rail, removable Recently-opened rail
 - `/` focuses search, infinite-scroll page loading, grid/list choice persisted
 - Sidecar subtitle detection (`.srt/.vtt/.ass` next to the video) shown in file details
@@ -26,15 +28,15 @@ library experience: browsing, search, sorting, file details, up-next, theater/fu
 - Ambient glow behind the player (poster blur)
 - Keyboard shortcuts: `F` fullscreen, `T` theater, `R` reload, `←`/`→` previous/next video
 - Media Session metadata + prev/next-track actions (Android lock-screen controls)
-- Loading overlay with progress steps, elapsed timer and one-tap recovery actions (reload / open in Drive / open in new tab)
+- Loading overlay with progress steps and elapsed timer; recovery actions (reload / open in Drive / open in new tab) appear only if loading takes ~30s
+- Preview URLs carry `autoplay=1`, so playback starts without an extra tap where the browser allows it; wrapper bars auto-hide YouTube-style (top-edge hover / any key brings them back)
 - Queue position (“3 of 6”), next-video hint, optional idle-dimming of the wrapper bars and optional screen wake-lock
-- Demo library files play in a built-in native `<video>` player instead
 
 **Around the player**
 - Title, badges (source, container, duration, size, resolution), **Up Next** sidebar (next video highlighted, scrollable) and an “In this folder” strip on smaller screens
 - File details panel — container, codecs, resolution, bitrate, audio/subtitle track chips and matched subtitle files (read with a few HTTP Range requests via a lazy-loaded Mediabunny demuxer; the file is never downloaded in full)
 - Actions: **Favourite**, **Download file**, **Open in Drive**, **Copy preview link**, **Copy embed code**, **Copy Drive link**, **Copy app link** (a shareable `?id=…` deep link that opens the file directly)
-- Settings: Drive connection (API key / folder / optional Cloudflare Worker proxy) with quick section navigation, playback & library options (minimal chrome, dim bars, wake lock, default view), browser codec diagnostics, clear recents/favourites/reset
+- Settings: Drive connection (API key / folder / optional Cloudflare Worker proxy) with quick section navigation, playback & library options (minimal chrome, wake lock, default view), browser codec diagnostics, clear recents/favourites/reset. Settings entry points auto-hide on public hosting (key baked in at build time) and appear automatically on localhost / IP / dev-port testing
 - Credential fields always open empty — your saved key/folder are never displayed back
 
 ## How it works
@@ -69,7 +71,7 @@ cp .env.example .env.local   # put your API key in VITE_DRIVE_API_KEY
 npm run dev                  # http://localhost:5173
 ```
 
-No key handy? Open the app → **Demo library** → sample streams play instantly in the native player.
+You'll need your own (free) Drive API key — see below. The app's connection status shows in the sidebar footer / avatar dot.
 
 ## Getting a Google Drive API key (free, ~2 minutes)
 
@@ -114,11 +116,11 @@ src/
     capabilities.ts   Browser/MSE/WebCodecs capability detection (diagnostics)
     subtitles.ts      Sidecar matching helpers
     store.ts          zustand store (settings, recently-opened, favourites → localStorage)
-    demoData.ts       Public sample videos for instant testing
   components/
-    PreviewPlayer.tsx Google /preview iframe wrapper (theater, fullscreen, lights-off, reload, pop-out, prev/next, demo <video>)
-    PlayerPage.tsx    Player + actions (favourite/download/copy links/embed/app link) + Up Next + file details
-    Library.tsx       Drive folder browser + hero stats, filters, favourites, Recently opened
+    PreviewPlayer.tsx Google /preview iframe wrapper (theater, fullscreen, lights-off, reload, pop-out, prev/next)
+    PlayerPage.tsx    YouTube-style watch page (channel action row, expandable description, Up Next rail with queue filters)
+    Library.tsx       Drive folder browser (feed grid, filters, shelves) driven by the app-bar search
+    App.tsx           App bar + guide sidebar + Home/Favourites/History views + deep links
     SettingsModal.tsx Connection / playback & library / diagnostics
     VideoCard.tsx     Grid & list cards (favourite star, CC badge)
 cloudflare-worker/    Optional key-hiding proxy (see its README)

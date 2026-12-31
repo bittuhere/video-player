@@ -37,7 +37,7 @@ html {
 }
 
 html, body {
-  background-color: #09090b;
+  background-color: #0f0f0f;
   color: #f4f4f5;
   font-family: var(--font-sans);
   overscroll-behavior-y: none;
@@ -65,7 +65,7 @@ html, body {
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #2e2e37; border-radius: 8px; border: 2px solid #09090b; }
+::-webkit-scrollbar-thumb { background: #2e2e37; border-radius: 8px; border: 2px solid #0f0f0f; }
 ::-webkit-scrollbar-thumb:hover { background: #3f3f4a; }
 
 ::selection { background: #e11d48; color: #fff; }

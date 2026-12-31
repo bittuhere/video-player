@@ -16,7 +16,7 @@ interface SettingsModalProps {
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div className="flex items-center justify-between rounded-xl bg-zinc-900 px-3.5 py-2.5 ring-1 ring-white/10">
+    <div className="flex items-center justify-between rounded-xl bg-[#121212] px-3.5 py-2.5 ring-1 ring-white/10">
       <span className="text-sm font-medium text-zinc-200">{label}</span>
       <button
         type="button"
@@ -46,7 +46,7 @@ function Seg<T extends string | number>({ options, value, onChange }: {
           onClick={() => onChange(o.value)}
           className={cx(
             'flex-1 rounded-lg px-2 py-2 text-xs font-semibold ring-1 transition',
-            value === o.value ? 'bg-rose-600 text-white ring-rose-500' : 'bg-zinc-900 text-zinc-300 ring-white/10 hover:bg-zinc-800',
+            value === o.value ? 'bg-rose-600 text-white ring-rose-500' : 'bg-[#121212] text-zinc-300 ring-white/10 hover:bg-zinc-800',
           )}
         >
           {o.label}
@@ -169,7 +169,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
   };
 
   const capRow = (label: string, value: boolean | string) => (
-    <div className="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 ring-1 ring-white/10">
+    <div className="flex items-center justify-between rounded-lg bg-[#121212] px-3 py-2 ring-1 ring-white/10">
       <span className="text-sm text-zinc-300">{label}</span>
       {typeof value === 'boolean' ? (
         <span className={cx('flex items-center gap-1 text-xs font-bold', value ? 'text-emerald-400' : 'text-zinc-500')}>
@@ -185,12 +185,12 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:p-6" onClick={onClose}>
       <div
-        className="my-auto w-full max-w-2xl rounded-3xl bg-zinc-950 shadow-2xl ring-1 ring-white/15 animate-fade-in"
+        className="my-auto w-full max-w-2xl rounded-3xl bg-[#212121] shadow-2xl ring-1 ring-white/15 animate-fade-in"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Settings"
       >
-        <div className="sticky top-0 flex items-center justify-between rounded-t-3xl bg-zinc-950 px-6 py-4 ring-1 ring-white/10">
+        <div className="sticky top-0 flex items-center justify-between rounded-t-3xl bg-[#212121] px-6 py-4 ring-1 ring-white/10">
           <h2 className="text-lg font-bold text-white">Settings</h2>
           <button type="button" aria-label="Close settings" onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 text-zinc-300 ring-1 ring-white/10 transition hover:bg-white/10">
             <X className="h-5 w-5" />
@@ -198,7 +198,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
         </div>
 
         <div className="space-y-8 px-6 py-6">
-          <div className="sticky top-[65px] z-10 -mx-1 flex gap-2 overflow-x-auto rounded-2xl bg-zinc-950/90 p-1.5 backdrop-blur ndp-scroll-x" aria-label="Settings sections">
+          <div className="sticky top-[65px] z-10 -mx-1 flex gap-2 overflow-x-auto rounded-2xl bg-[#212121]/95 p-1.5 backdrop-blur ndp-scroll-x" aria-label="Settings sections">
             {([
               ['connection', 'Connection', refs.connection],
               ['playback', 'Playback & library', refs.playback],
@@ -233,7 +233,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
                 onChange={(e) => setApiKeyDraft(e.target.value)}
                 placeholder={settings.apiKey ? '••••••••••••••••' : 'Paste your Google Drive API key'}
                 autoComplete="off"
-                className="h-11 w-full rounded-xl bg-zinc-900 pl-3.5 pr-11 font-mono text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-600 focus:ring-rose-500"
+                className="h-11 w-full rounded-xl bg-[#121212] pl-3.5 pr-11 font-mono text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-600 focus:ring-rose-500"
               />
               <button
                 type="button"
@@ -252,7 +252,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
               value={folderDraft}
               onChange={(e) => setFolderDraft(e.target.value)}
               placeholder={settings.folderId ? '••••••••••••••••' : 'Paste a Drive folder link or ID'}
-              className={cx('mt-1.5 h-11 w-full rounded-xl bg-zinc-900 px-3.5 text-sm text-zinc-100 ring-1 outline-none placeholder:text-zinc-600 focus:ring-rose-500',
+              className={cx('mt-1.5 h-11 w-full rounded-xl bg-[#121212] px-3.5 text-sm text-zinc-100 ring-1 outline-none placeholder:text-zinc-600 focus:ring-rose-500',
                 folderValid ? 'ring-white/10' : 'ring-red-500')}
             />
             {!folderValid ? (
@@ -270,7 +270,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
               placeholder="https://your-worker.example.workers.dev"
               autoComplete="off"
               spellCheck={false}
-              className="mt-1.5 h-11 w-full rounded-xl bg-zinc-900 px-3.5 font-mono text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-600 focus:ring-rose-500"
+              className="mt-1.5 h-11 w-full rounded-xl bg-[#121212] px-3.5 font-mono text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-600 focus:ring-rose-500"
             />
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
               Route Drive API calls through your own Cloudflare Worker so the API key stays server-side and never ships to the browser. See <span className="text-zinc-300">cloudflare-worker/README.md</span> in the project folder.
@@ -327,7 +327,6 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
             <div className="mt-4 space-y-2">
               <Toggle label="Ambient glow behind player" checked={settings.ambient} onChange={(v) => setSettings({ ambient: v })} />
               <Toggle label="Theater width by default" checked={settings.defaultTheater} onChange={(v) => setSettings({ defaultTheater: v })} />
-              <Toggle label="Dim player bars when idle" checked={settings.dimPlayerBars} onChange={(v) => setSettings({ dimPlayerBars: v })} />
               <Toggle label="Keep screen on while a video is open" checked={settings.keepScreenAwake} onChange={(v) => setSettings({ keepScreenAwake: v })} />
             </div>
             <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-zinc-500">Default library view</p>
@@ -345,7 +344,7 @@ export default function SettingsModal({ open, onClose, initialSection }: Setting
               In the player you can also switch Full ↔ Minimal chrome instantly with the <span className="text-zinc-300">M</span> key,
               and use <span className="text-zinc-300">L</span> for lights-off cinema mode.
             </p>
-            <div className="mt-4 rounded-xl bg-zinc-900 px-3.5 py-3 text-xs leading-relaxed text-zinc-400 ring-1 ring-white/10">
+            <div className="mt-4 rounded-xl bg-[#121212] px-3.5 py-3 text-xs leading-relaxed text-zinc-400 ring-1 ring-white/10">
               <p className="font-semibold text-zinc-200">Good to know</p>
               <ul className="mt-1.5 list-disc space-y-1 pl-4">
                 <li>Audio tracks, subtitles &amp; quality are chosen inside the preview&apos;s own gear menu.</li>

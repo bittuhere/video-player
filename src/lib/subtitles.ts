@@ -94,6 +94,7 @@ export function toVtt(text: string, ext: 'srt' | 'vtt' | 'ass' | 'ssa'): string 
 export function baseNameKey(name: string): string {
   return name
     .replace(/\.[a-z0-9]+$/i, '')
+    .replace(/^copy[._\- ]+of[._\- ]+/i, '')
     .replace(/[.\-_ ]+(en|hi|es|fr|de|pt|ja|ko|zh|it|ru|ar|bn|ta|te|mr|ur|tr|nl|pl|id|vi|th|forced|sdh)$/i, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
