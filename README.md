@@ -1,137 +1,130 @@
-# Drive Cinema
+# StreamDrive Preview — Google Drive `/preview` Player
 
-A personal streaming web app for a Google Drive folder of MKV anime
-(Demon Slayer seasons 1–4). It plays files straight from Drive through a
-small server-side range proxy — nothing is downloaded or stored
-permanently — and handles whatever the files contain:
+A modern React library app for a Google Drive video folder that plays files through **Google Drive's own
+`/preview` player** (`drive.google.com/file/d/<id>/preview`). Google transcodes the file on its servers, so
+**HEVC 10-bit MKV, AV1, Opus multi-audio and embedded ASS subtitles play in essentially any browser** — no codec
+hunting, no transcoding in your browser, no downloads to manage. This app wraps that preview player in a full
+library experience: browsing, search, sorting, file details, up-next, theater/fullscreen modes and more.
 
-| Contents | Strategy |
-| --- | --- |
-| H.264 / AV1 video + AAC/Opus audio | Remuxed on the fly to fragmented MP4 → MSE (native playback) |
-| HEVC Main 10 (most episodes) | Decoded in the browser with a WASM HEVC decoder, re-encoded to H.264 (WebCodecs), then MSE |
-| Other video codecs | Decode → re-encode path via WebCodecs |
-| Opus/AAC audio | Passed through in MP4 (works in MSE); transcoded to Opus only if needed |
-| ASS subtitles (incl. styled/signs tracks) | Extracted in the browser, rendered with libass (JASSUB) |
-| SRT subtitles | Extracted in the browser, converted to ASS for the same renderer |
-| Hindi audio | Auto-selected when present; audio/subtitle tracks switchable in the player |
+![stack](https://img.shields.io/badge/React-19-61dafb) ![stack](https://img.shields.io/badge/TypeScript-5.8-3178c6) ![stack](https://img.shields.io/badge/Vite-8-646cff)
 
-Playback position is remembered per episode (localStorage), with
-keyboard shortcuts (space, ←/→ seek, ↑/↓ volume, `f` fullscreen, `p` PiP).
+## Features
 
-## Quick start
+**Library**
+- Folder browsing with breadcrumbs, subfolders, server-side search, sorting (**Name A–Z by default**), grid/list views, pagination ("load more")
+- Drive thumbnails, duration/resolution/size badges, `MKV`/`MP4` format chips, **CC badge** when a matching subtitle file sits beside the video
+- Hero header with folder stats (videos, subtitles, loaded size, total duration), **Shuffle play** and **Continue latest**
+- Quick filters (format, subtitled-only, favourites-only), **favourite stars** on every card with a Favourites rail, removable Recently-opened rail
+- `/` focuses search, infinite-scroll page loading, grid/list choice persisted
+- Sidecar subtitle detection (`.srt/.vtt/.ass` next to the video) shown in file details
 
-```bash
-npm install --legacy-peer-deps
-npm run assets      # copy WASM decoder + libass assets into public/
-npm run build
-API_GDRIVE=<your-google-api-key> npm start
-# → http://localhost:8787
-```
+**Player (Drive `/preview` embed, wrapped)**
+- Google's preview player in an iframe — plays virtually any container/codec (HEVC 10-bit, AV1, VP9, Opus, …), with Google's adaptive quality
+- Clean top bar: back, previous/next video, **reload preview**, **theater width**, **lights-off cinema mode**, **pop-out to a new tab**, fullscreen — with a tidy overflow menu on small screens
+- **Minimal chrome** option (`?rm=minimal`) for a cleaner cinema view, switchable instantly in the player with the `M` key
+- **Lights-off mode** (`L`): dims the whole page around the player (Esc/click to exit)
+- Ambient glow behind the player (poster blur)
+- Keyboard shortcuts: `F` fullscreen, `T` theater, `R` reload, `←`/`→` previous/next video
+- Media Session metadata + prev/next-track actions (Android lock-screen controls)
+- Loading overlay with progress steps, elapsed timer and one-tap recovery actions (reload / open in Drive / open in new tab)
+- Queue position (“3 of 6”), next-video hint, optional idle-dimming of the wrapper bars and optional screen wake-lock
+- Demo library files play in a built-in native `<video>` player instead
 
-Without `API_GDRIVE` the library listing is disabled (the server tells
-you so), but playing a file by deep link still works:
-`/?file=<drive-file-id>&size=<bytes>&name=<title>`.
-
-For development with hot reload: `npm run dev` (Vite on :5173, API proxied).
-
-## Configuration
-
-Server environment variables (see `.env.example`):
-
-| Variable | Purpose |
-| --- | --- |
-| `API_GDRIVE` | Google Drive API key. Enables folder listing **and** reliable media streaming through the Drive API (recommended — see below). |
-| `GDRIVE_ACCESS_TOKEN` | OAuth2 bearer token instead of an API key (also unlocks non-public files). Takes precedence over `API_GDRIVE`. |
-| `GDRIVE_FOLDER_ID` | Root folder to browse (defaults to the built-in Demon Slayer folder). |
-| `HOST` / `PORT` | Bind address (default `0.0.0.0:8787`). |
-| `ENABLE_FFMPEG` | `true` to extract subtitles server-side with ffmpeg when available (the browser extractor is the default and needs no ffmpeg). |
-| `VITE_API_BASE` | Build-time only. Public origin of the API server when the frontend is hosted separately (e.g. GitHub Pages). |
-
-### Getting an API key
-
-1. Create/select a project at <https://console.cloud.google.com>.
-2. Enable the **Google Drive API** for it.
-3. Credentials → Create credentials → API key.
-4. (Recommended) Restrict the key to the Drive API.
-
-Keep the key server-side only (env var / secret). It is never sent to
-the browser.
-
-### Why the API key matters for streaming
-
-Without a key the server streams from Drive's anonymous web-download
-endpoint. That works, but under sustained use Google answers with an
-HTML “quota exceeded” page instead of media. With `API_GDRIVE` (or an
-OAuth token) the server streams from the Drive API media endpoint,
-which supports HTTP range requests properly and doesn't have that
-behaviour. The proxy detects interstitial/quota pages either way,
-retries with backoff, and never forwards HTML as video.
-
-## Deployment
-
-### Option A — single server (simplest)
-
-```bash
-npm ci --legacy-peer-deps
-npm run assets
-npm run build
-API_GDRIVE=<key> npm start        # serves UI + API on :8787
-```
-
-Or with Docker:
-
-```bash
-docker build -t drive-cinema .
-docker run -d --restart unless-stopped -p 8787:8787 \
-  -e API_GDRIVE=<key> drive-cinema
-```
-
-Put it behind any reverse proxy / HTTPS terminator you like.
-
-### Option B — GitHub Pages frontend + separate API server
-
-The included Actions workflow (`.github/workflows/deploy-pages.yml`)
-builds the frontend and deploys it to GitHub Pages on every push to
-`main`. Set the repository variable `VITE_API_BASE` to your API
-server's public origin (Settings → Secrets and variables → Actions →
-Variables), and enable Pages with source “GitHub Actions”. Run the API
-server anywhere (Option A / Docker) with `API_GDRIVE` set as a secret
-or env var there — **never** as a build-time frontend variable.
-
-CI (typecheck, tests, build) runs on every push/PR via
-`.github/workflows/ci.yml`.
+**Around the player**
+- Title, badges (source, container, duration, size, resolution), **Up Next** sidebar (next video highlighted, scrollable) and an “In this folder” strip on smaller screens
+- File details panel — container, codecs, resolution, bitrate, audio/subtitle track chips and matched subtitle files (read with a few HTTP Range requests via a lazy-loaded Mediabunny demuxer; the file is never downloaded in full)
+- Actions: **Favourite**, **Download file**, **Open in Drive**, **Copy preview link**, **Copy embed code**, **Copy Drive link**, **Copy app link** (a shareable `?id=…` deep link that opens the file directly)
+- Settings: Drive connection (API key / folder / optional Cloudflare Worker proxy) with quick section navigation, playback & library options (minimal chrome, dim bars, wake lock, default view), browser codec diagnostics, clear recents/favourites/reset
+- Credential fields always open empty — your saved key/folder are never displayed back
 
 ## How it works
 
-- **Server** (Fastify, `server/`): Drive API folder enumeration
-  (seasons → episodes, natural sort) and a **bounded-range streaming
-  proxy**. Every upstream request is clamped to ≤16 MiB chunks with
-  proper `206` responses, so clients (Mediabunny, the subtitle
-  extractor) get clean range semantics even where Google's endpoint
-  prefers whole-file responses.
-- **Player engine** (`src/engine/playerEngine.ts`): Mediabunny demuxes
-  the MKV over the proxy. Passthrough codecs are remuxed to fragmented
-  MP4; HEVC Main 10 goes Annex-B → WASM decoder → I420 → WebCodecs
-  H.264 encoder. Pumps are pace-limited to ~45 s of media ahead of the
-  playhead, bounding memory, MSE backlog and prefetch. Seek and
-  audio-track switches restart the pipeline at the nearest keyframe.
-- **Subtitles** (`src/engine/mkv.ts`, `src/engine/ebml.ts`): Mediabunny
-  doesn't expose `S_TEXT/ASS`/`S_TEXT/UTF8` tracks, so a small EBML
-  reader probes the file headers and sequentially scans clusters for
-  the chosen track (one pass, abortable, nothing cached to disk).
-  ASS cues are rebuilt with their `CodecPrivate` header and rendered
-  by libass/JASSUB; SRT cues are converted to ASS events.
-- **MSE sink** (`src/engine/mse.ts`): serialized `SourceBuffer`
-  appends with played-range eviction to avoid quota errors on long
-  sessions.
+```
+Library browsing:  App ──Drive API (key or Worker proxy)──▶ folder listing, search, metadata, thumbnails
 
-## Scripts
+Playback:          App ──▶ <iframe src="https://drive.google.com/file/d/<id>/preview">   (or ?rm=minimal)
+                              Google serves its transcoded adaptive stream + player UI
+                              (play, seek, volume, audio tracks, subtitles, quality in its gear menu)
+```
 
-| Script | What |
-| --- | --- |
-| `npm run dev` | Vite dev server (:5173, proxies `/api` to :8787) |
-| `npm run build` | Production frontend build (`dist/`) |
-| `npm start` | API + static server (`tsx server/index.ts`) |
-| `npm run assets` | Copy WASM/libass assets into `public/` |
-| `npm run typecheck` | Typecheck client + server |
-| `npm test` | Unit tests (EBML/block parsing) |
+The file must be shared **“Anyone with the link → Viewer”** for the preview embed to work (same requirement as
+any Drive embed). Brand-new uploads can take a few minutes before Drive generates their preview — the player
+shows a tip and a reload button for that case.
+
+## Honest limitations (by design — this is Google's player)
+
+- **Quality** is Google's adaptive transcode (up to ~1080p for most files), not the original file's exact bits.
+- **No resume positions**: Google's player exposes no position API, so the app tracks *Recently opened* instead.
+- **Audio/subtitle/quality switching** happens in the preview's own gear menu (embedded ASS included).
+- **Data usage** is Google's stream (~1–3 Mbps) rather than raw-file Range reads.
+- **No screenshot/seekbar tricks** inside the cross-origin iframe.
+
+For raw Range streaming with in-browser decoding, see the sibling project that uses the movi-player engine.
+
+## Quick start (local)
+
+```bash
+npm install
+cp .env.example .env.local   # put your API key in VITE_DRIVE_API_KEY
+npm run dev                  # http://localhost:5173
+```
+
+No key handy? Open the app → **Demo library** → sample streams play instantly in the native player.
+
+## Getting a Google Drive API key (free, ~2 minutes)
+
+1. [console.cloud.google.com](https://console.cloud.google.com/apis/credentials) → create/select a project → enable the **Google Drive API**.
+2. Create an **API key**, restrict it: API = Drive API, Application = HTTP referrers (your `*.github.io` domain + `localhost`).
+3. Make the folder **Anyone with the link → Viewer**.
+4. Paste the key + folder link in **Settings** (or set them as repo secrets for the Pages workflow — see below).
+
+## Deployment (GitHub Pages)
+
+Push this folder to its own GitHub repo with Pages enabled. `.github/workflows/deploy.yml` builds and deploys on
+every push to `main`. Add these repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | What |
+|---|---|
+| `API_GDRIVE` | Drive API key baked into the deployed build |
+| `DRIVE_FOLDER_ID` (optional) | Root folder opened on load |
+
+For local dev, the same values go in `.env.local` as `VITE_DRIVE_API_KEY` / `VITE_DRIVE_FOLDER_ID`.
+
+**Keep the key truly secret**: deploy the included Cloudflare Worker (`cloudflare-worker/`) and paste its URL into
+**Settings → Proxy URL** — then Drive API calls go through your Worker and no key ships to the browser
+(playback itself never needs the key). See [`cloudflare-worker/README.md`](cloudflare-worker/README.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Preview stays blank | File must be shared **Anyone with the link → Viewer**. New uploads may need a few minutes for Drive to generate the preview — hit reload. |
+| `403 … referer/blocked` | Add your site domain (`*.github.io/*`, `localhost/*`) to the key's HTTP referrer restrictions. |
+| `404` / empty folder | Check the folder ID/link in Settings and its sharing settings. |
+| `400 invalid API key` | Wrong key, or Drive API not enabled for that project. |
+| `429 quota` | Free quota is generous (millions of reads/day); wait a minute and check **APIs & Services → Quotas**. |
+
+## Project structure
+
+```
+src/
+  lib/
+    drive.ts          Drive API client (list/search/metadata) + preview/stream URL builders, Worker proxy support
+    mediaProbe.ts     Cheap Range-reads metadata probe (codecs/tracks/duration) for the details panel
+    capabilities.ts   Browser/MSE/WebCodecs capability detection (diagnostics)
+    subtitles.ts      Sidecar matching helpers
+    store.ts          zustand store (settings, recently-opened, favourites → localStorage)
+    demoData.ts       Public sample videos for instant testing
+  components/
+    PreviewPlayer.tsx Google /preview iframe wrapper (theater, fullscreen, lights-off, reload, pop-out, prev/next, demo <video>)
+    PlayerPage.tsx    Player + actions (favourite/download/copy links/embed/app link) + Up Next + file details
+    Library.tsx       Drive folder browser + hero stats, filters, favourites, Recently opened
+    SettingsModal.tsx Connection / playback & library / diagnostics
+    VideoCard.tsx     Grid & list cards (favourite star, CC badge)
+cloudflare-worker/    Optional key-hiding proxy (see its README)
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE). Your Drive files remain yours; playback streams are served by Google Drive directly
+to your browser.
