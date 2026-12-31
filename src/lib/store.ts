@@ -12,7 +12,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ambient: true,
   previewMinimal: false,
   defaultTheater: false,
-  libraryView: 'grid',
+  libraryView: 'list',
+  libraryViewMigrated: true,
   dimPlayerBars: true,
   keepScreenAwake: false,
 };
@@ -29,8 +30,13 @@ function loadPersisted(): Persisted {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<Persisted>;
+    const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+    if (!(parsed.settings as AppSettings | undefined)?.libraryViewMigrated) {
+      mergedSettings.libraryView = 'list';
+      mergedSettings.libraryViewMigrated = true;
+    }
     return {
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      settings: mergedSettings,
       // Demo entries from older builds are filtered out (demo library removed).
       recents: (Array.isArray(parsed.recents) ? parsed.recents : []).filter((r) => r.file?.source !== 'demo'),
       favorites: (Array.isArray(parsed.favorites) ? parsed.favorites : []).filter((f) => f.file?.source !== 'demo'),

@@ -230,7 +230,10 @@ export default function App() {
   };
 
   const goTo = (kind: ViewKind, keepSearch = false) => {
-    if (kind === 'library' && !keepSearch) setSearchText('');
+    if (kind === 'library' && !keepSearch) {
+      setSearchText('');
+      setSearchTick((n) => n + 1);
+    }
     syncPlayerUrl(null);
     setView({ kind });
   };
@@ -245,11 +248,7 @@ export default function App() {
     openPlayer(pick, pool, [], 'library');
   };
 
-  // Debounced app-bar search -> library.
-  useEffect(() => {
-    const t = setTimeout(() => setSearchTick((n) => n + 1), 450);
-    return () => clearTimeout(t);
-  }, [searchText]);
+  // Search is applied only on submit (Search button / Enter) — see submitSearch.
 
   const submitSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -348,7 +347,7 @@ export default function App() {
           <button
             type="button"
             aria-label="Clear search"
-            onClick={() => setSearchText('')}
+            onClick={() => { setSearchText(''); setSearchTick((n) => n + 1); }}
             className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
           >
             <X className="h-4.5 w-4.5" />
@@ -515,7 +514,7 @@ export default function App() {
               onPlay={(f, sibs, subs) => openPlayer(f, sibs, subs, 'library')}
               onOpenSettings={() => openSettings('connection')}
               searchSignal={{ text: searchText, tick: searchTick }}
-              onClearSearch={() => setSearchText('')}
+              onClearSearch={() => { setSearchText(''); setSearchTick((n) => n + 1); }}
             />
           </div>
           <AnimatePresence mode="wait">

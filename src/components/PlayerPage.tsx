@@ -355,7 +355,7 @@ export default function PlayerPage({ file, siblings, sidecars, onBack, onPlayFil
                 )}
 
                 <p className="mt-3 break-all rounded-lg bg-black/30 px-3 py-2 font-mono text-xs text-zinc-400 ring-1 ring-white/10">
-                  {file.name}
+                  {prettyTitle(file.name)}
                 </p>
                 <p className="mt-2 text-xs leading-relaxed text-zinc-400">{descSnippet}</p>
 

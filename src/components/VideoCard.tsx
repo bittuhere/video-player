@@ -194,7 +194,7 @@ export function VideoRow({
             <span className="flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-px text-[10px] font-bold text-emerald-300"><Captions className="h-3 w-3" /> CC</span>
           )}
         </p>
-        <p className="mt-2 line-clamp-2 hidden text-xs leading-relaxed text-zinc-500 sm:block">{file.name}</p>
+        <p className="mt-2 line-clamp-2 hidden text-xs leading-relaxed text-zinc-500 sm:block">{title}</p>
       </div>
     </article>
   );

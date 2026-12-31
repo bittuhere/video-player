@@ -43,6 +43,8 @@ export interface AppSettings {
   defaultTheater: boolean;
   /** Default library layout. */
   libraryView: 'grid' | 'list';
+  /** Internal: set once the list-view default migration has run. */
+  libraryViewMigrated?: boolean;
   /** Fade the wrapper bars to a translucent state when idle (Drive's own controls stay untouched). */
   dimPlayerBars: boolean;
   /** Request a screen wake lock while the player is open. */

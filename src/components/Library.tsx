@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle, Captions, ChevronLeft, ChevronRight, Film, FolderOpen, History, KeyRound,
-  LayoutGrid, List, Play, RefreshCw, Shuffle, Star, X,
+  LayoutGrid, List, Play, RefreshCw, Shuffle, Sparkles, Star, X,
 } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import type { DriveFileItem, SortKey } from '../lib/drive';
@@ -13,7 +13,7 @@ import {
 import type { PlayableFile, SidecarSubtitle } from '../lib/types';
 import { FolderCard, VideoCard, VideoRow } from './VideoCard';
 import { baseNameKey } from '../lib/subtitles';
-import { rankItems } from '../lib/smartSearch';
+import { parseEpisodeIntent, rankItems } from '../lib/smartSearch';
 import { cx, extOf, formatBytes, formatDuration, prettyTitle, timeAgo } from '../lib/utils';
 
 interface LibraryProps {
@@ -61,6 +61,10 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const recentRailRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const [itemFolderOf, setItemFolderOf] = useState<Record<string, string>>({});
+  const [folderPaths, setFolderPaths] = useState<Record<string, Array<{ id: string; name: string }>>>({});
+  const [closestOnly, setClosestOnly] = useState(false);
+  const [seasonFilter, setSeasonFilter] = useState<number | 'all'>('all');
   const [reloadTick, setReloadTick] = useState(0);
   const loadSeq = useRef(0);
 
@@ -81,20 +85,51 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
     setLoading(true);
     setError(null);
     if (search) {
-      // Natural-language search runs client-side: fetch the (bounded) folder
-      // unfiltered, then rank with the smart-search scorer.
+      // Global smart search: crawl every subfolder from the root (bounded,
+      // abort-aware), then rank client-side with fuzzy/season-episode scoring.
       void (async () => {
         const all: DriveFileItem[] = [];
-        let token: string | undefined;
-        let pages = 0;
-        do {
-          const r = await listFolder(apiKey, currentId, { sort: 'name', pageToken: token, signal: ctrl.signal });
-          all.push(...r.files);
-          token = r.nextPageToken;
-          pages += 1;
-        } while (token && pages < 20 && !ctrl.signal.aborted);
+        const folderOfMap: Record<string, string> = {};
+        const paths: Record<string, Array<{ id: string; name: string }>> = {
+          [rootId]: [{ id: rootId, name: stack[0]?.name ?? 'Library' }],
+        };
+        const queue: string[] = [rootId];
+        const visited = new Set<string>();
+        let foldersSeen = 0;
+        while (queue.length > 0 && foldersSeen < 60 && all.length < 3000 && !ctrl.signal.aborted) {
+          const fid = queue.shift() as string;
+          if (visited.has(fid)) continue;
+          visited.add(fid);
+          foldersSeen += 1;
+          let token: string | undefined;
+          let pages = 0;
+          do {
+            const r = await listFolder(apiKey, fid, { sort: 'name', pageToken: token, signal: ctrl.signal });
+            for (const f of r.files) {
+              all.push(f);
+              const rid = resolveItem(f).id;
+              folderOfMap[rid] = fid;
+              if (isFolderItem(f) && !visited.has(rid)) {
+                if (!paths[rid]) paths[rid] = [...(paths[fid] ?? []), { id: rid, name: f.name }];
+                queue.push(rid);
+              }
+            }
+            token = r.nextPageToken;
+            pages += 1;
+          } while (token && pages < 5 && !ctrl.signal.aborted);
+        }
         if (loadSeq.current !== seq) return;
-        setItems(rankItems(search, all, (i) => i.name).map((x) => x.item));
+        const ranked = rankItems(search, all, (i) => i.name);
+        let shown = ranked;
+        let closest = false;
+        if (ranked.length === 0) {
+          shown = rankItems(search, all, (i) => i.name, 0).slice(0, 3);
+          closest = shown.length > 0;
+        }
+        setItems(shown.map((x) => x.item));
+        setItemFolderOf(folderOfMap);
+        setFolderPaths(paths);
+        setClosestOnly(closest);
         setNextToken(undefined);
         setLoading(false);
       })().catch((e: unknown) => {
@@ -108,6 +143,8 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
       .then((r) => {
         if (loadSeq.current !== seq) return;
         setItems(r.files);
+        setItemFolderOf({});
+        setClosestOnly(false);
         setNextToken(r.nextPageToken);
         setLoading(false);
       })
@@ -143,6 +180,7 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
     setFormatFilter('all');
     setSubtitlesOnly(false);
     setFavoritesOnly(false);
+    setSeasonFilter('all');
   }, [currentId, search, sort]);
 
   // Auto-load the next page as the sentinel approaches.
@@ -184,16 +222,40 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
   );
 
   const filterActive = formatFilter !== 'all' || subtitlesOnly || favoritesOnly;
+
+  const displayedVideos = useMemo(
+    () => (seasonFilter === 'all' ? visibleVideos : visibleVideos.filter((v) => parseEpisodeIntent(v.name).season === seasonFilter)),
+    [visibleVideos, seasonFilter],
+  );
+
+  const searchSeasons = useMemo(() => {
+    if (!search) return [] as number[];
+    const set = new Set<number>();
+    for (const v of visibleVideos) {
+      const sn = parseEpisodeIntent(v.name).season;
+      if (sn !== undefined) set.add(sn);
+    }
+    return [...set].sort((a, b) => a - b);
+  }, [search, visibleVideos]);
+
+  const queryIntent = useMemo(() => parseEpisodeIntent(search), [search]);
+
+  const folderOf = (item: DriveFileItem): string => itemFolderOf[resolveItem(item).id] ?? currentId;
+
   const playItem = (item: DriveFileItem) => {
-    const file = toPlayable(item, currentId);
+    const fid = folderOf(item);
+    const file = toPlayable(item, fid);
     addRecent(file);
-    const siblings = visibleVideos.map((v) => toPlayable(v, currentId));
-    onPlay(file, siblings, subItems.map((s) => toSidecar(s, apiKey)));
+    const siblings = displayedVideos
+      .filter((v) => folderOf(v) === fid)
+      .sort((a, b) => prettyTitle(a.name).localeCompare(prettyTitle(b.name)))
+      .map((v) => toPlayable(v, fid));
+    onPlay(file, siblings.length ? siblings : [file], subItems.filter((s2) => folderOf(s2) === fid).map((s2) => toSidecar(s2, apiKey)));
   };
 
   const playRandom = () => {
-    if (!visibleVideos.length) return;
-    playItem(visibleVideos[Math.floor(Math.random() * visibleVideos.length)]);
+    if (!displayedVideos.length) return;
+    playItem(displayedVideos[Math.floor(Math.random() * displayedVideos.length)]);
   };
 
   const scrollRecentRail = (dir: 1 | -1) => {
@@ -224,7 +286,8 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
 
   const openFolder = (item: DriveFileItem) => {
     const { id } = resolveItem(item);
-    setStack((s) => [...s, { id, name: item.name }]);
+    if (folderPaths[id]) setStack(folderPaths[id]);
+    else setStack((s) => [...s, { id, name: item.name }]);
     setSearchInput('');
     setSearch('');
     onClearSearch?.();
@@ -284,7 +347,7 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
         <button
           type="button"
           onClick={playRandom}
-          disabled={!visibleVideos.length}
+          disabled={!displayedVideos.length}
           className="ml-auto flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-sm font-medium text-zinc-100 transition hover:bg-white/20 disabled:opacity-50"
         >
           <Shuffle className="h-4 w-4" /> Shuffle play
@@ -495,9 +558,44 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
         </section>
       )}
 
+      {hasCreds && !error && search && searchSeasons.length >= 2 && (
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1.5 text-sm font-semibold text-white">
+            <Sparkles className="h-4 w-4 text-rose-400" />
+            {queryIntent.episode !== undefined && queryIntent.season === undefined
+              ? `Episode ${queryIntent.episode} exists in multiple seasons — which season?`
+              : 'Which season?'}
+          </span>
+          <button
+            type="button"
+            aria-pressed={seasonFilter === 'all'}
+            onClick={() => setSeasonFilter('all')}
+            className={cx('shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium transition', seasonFilter === 'all' ? 'bg-white text-black' : 'bg-white/10 text-zinc-100 hover:bg-white/20')}
+          >
+            All seasons
+          </button>
+          {searchSeasons.map((sn) => (
+            <button
+              key={sn}
+              type="button"
+              aria-pressed={seasonFilter === sn}
+              onClick={() => setSeasonFilter(sn)}
+              className={cx('shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium transition', seasonFilter === sn ? 'bg-white text-black' : 'bg-white/10 text-zinc-100 hover:bg-white/20')}
+            >
+              Season {sn}
+            </button>
+          ))}
+        </div>
+      )}
+      {hasCreds && !error && search && closestOnly && (
+        <p className="mt-5 rounded-xl bg-amber-400/10 px-4 py-3 text-sm text-amber-200 ring-1 ring-amber-400/30">
+          No exact matches for “{search}” — showing the closest matches instead.
+        </p>
+      )}
+
 {hasCreds && !error && (
         <p className="mt-6 text-sm text-zinc-500">
-          {filterActive ? `${visibleVideos.length} of ${videos.length} videos shown` : `${videos.length} video${videos.length === 1 ? '' : 's'}`}
+          {(filterActive || seasonFilter !== 'all') ? `${displayedVideos.length} of ${videos.length} videos shown` : `${videos.length} video${videos.length === 1 ? '' : 's'}`}
           <> · {folders.length} folder{folders.length === 1 ? '' : 's'}</>
           {subItems.length > 0 && <> · {subItems.length} subtitle{subItems.length === 1 ? '' : 's'}</>}
           {nextToken && <> · more available below</>}
@@ -533,7 +631,7 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
                   <FolderCard name={f.name} onOpen={() => openFolder(f)} />
                 </motion.div>
               ))}
-              {visibleVideos.length === 0 && filterActive && (
+              {displayedVideos.length === 0 && (filterActive || seasonFilter !== 'all') && (
                 <p className="col-span-full py-6 text-center text-sm text-zinc-500">
                   No videos match the current filters.{' '}
                   <button type="button" onClick={() => { setFormatFilter('all'); setSubtitlesOnly(false); setFavoritesOnly(false); }} className="font-semibold text-rose-300 underline hover:text-rose-200">
@@ -541,8 +639,8 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
                   </button>
                 </p>
               )}
-              {visibleVideos.map((v, i) => {
-                const pf = toPlayable(v, currentId);
+              {displayedVideos.map((v, i) => {
+                const pf = toPlayable(v, folderOf(v));
                 const rid = resolveItem(v).id;
                 return (
                   <motion.div key={v.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min((i + folders.length) * 0.03, 0.45), duration: 0.25 }}>
@@ -570,11 +668,11 @@ export default function Library({ onPlay, onOpenSettings, searchSignal, onClearS
                   </span>
                 </button>
               ))}
-              {visibleVideos.length === 0 && filterActive && (
+              {displayedVideos.length === 0 && (filterActive || seasonFilter !== 'all') && (
                 <p className="py-8 text-center text-sm text-zinc-500">No videos match the current filters.</p>
               )}
-              {visibleVideos.map((v) => {
-                const pf = toPlayable(v, currentId);
+              {displayedVideos.map((v) => {
+                const pf = toPlayable(v, folderOf(v));
                 const rid = resolveItem(v).id;
                 return (
                   <VideoRow

@@ -12,12 +12,12 @@ library experience: browsing, search, sorting, file details, up-next, theater/fu
 
 **Library**
 - Folder browsing with breadcrumbs and subfolders; items are **always shown A–Z** (library, favourites, queue); grid/list views, auto load-more pagination
-- **Smart search**: type naturally (“Demon slayer episode 1”) and a small fuzzy scorer finds `S2 E01 - 720p - Demon Slayer.mkv` — token similarity (typo-tolerant), phrase matching, and season/episode intent parsing (S02E01, 2x01, “Season 2 Episode 1”, …)
+- **Smart search (all folders, on submit)**: search runs only when you press the Search button or Enter (never as you type) and scans **every subfolder** of your library folder, then ranks results client-side — token similarity (typo-tolerant), phrase matching, and season/episode intent parsing (S02E01, 2x01, “Season 2 Episode 1”, …), so “Demon slayer episode 1” finds `S2 E01 - 720p - Demon Slayer.mkv`
 - Displayed titles strip Drive’s “Copy of ” prefix automatically
 - Drive thumbnails, duration/resolution/size badges, `MKV`/`MP4` format chips, **CC badge** when a matching subtitle file sits beside the video
 - YouTube-style home feed: sticky filter chips, **Shuffle play**, collapsible guide sidebar (Home / Favourites / History), app-bar search
 - Quick filters (format, subtitled-only, favourites-only), **favourite stars** on every card with a Favourites rail, removable Recently-opened rail
-- `/` focuses search, infinite-scroll page loading, grid/list choice persisted
+- `/` focuses search, infinite-scroll page loading, **list view by default** (grid/list choice persisted); when an episode search spans multiple seasons the results ask “which season?” with one-tap season filters
 - Sidecar subtitle detection (`.srt/.vtt/.ass` next to the video) shown in file details
 
 **Player (Drive `/preview` embed, wrapped)**
