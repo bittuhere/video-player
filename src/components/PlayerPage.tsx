@@ -168,13 +168,13 @@ export default function PlayerPage({ file, siblings, sidecars, onBack, onPlayFil
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_402px]">
         {/* Primary column (watch) */}
         <div className="min-w-0">
-          <div className={cx('relative', lightsOff && 'z-[70]')}>
+          <div className={cx('relative -mx-3 sm:mx-0', lightsOff && 'z-[70]')}>
             {settings.ambient && file.thumbnail && (
               <img
                 src={file.thumbnail}
                 alt=""
                 aria-hidden
-                className="pointer-events-none absolute -inset-3 h-full w-full scale-105 object-cover opacity-25 blur-2xl"
+                className="pointer-events-none absolute -inset-3 hidden h-full w-full scale-105 object-cover opacity-25 blur-2xl sm:block"
               />
             )}
             <PreviewPlayer

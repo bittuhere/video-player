@@ -41,6 +41,16 @@ html, body {
   color: #f4f4f5;
   font-family: var(--font-sans);
   overscroll-behavior-y: none;
+  /* clip (not hidden): prevents mobile x-overflow/shift without breaking sticky */
+  overflow-x: clip;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
 }
 
 :focus-visible {

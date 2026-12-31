@@ -24,7 +24,7 @@ function IconBtn(props: {
   title: string; onClick?: () => void; active?: boolean; disabled?: boolean; href?: string; children: ReactNode;
 }) {
   const cls = cx(
-    'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-100 transition hover:bg-white/15 hover:text-white disabled:opacity-35 disabled:hover:bg-transparent',
+    'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-100 transition hover:bg-white/15 hover:text-white disabled:opacity-35 disabled:hover:bg-transparent sm:h-9 sm:w-9',
     props.active && 'bg-rose-600 text-white hover:bg-rose-500',
   );
   if (props.href) {
@@ -69,6 +69,9 @@ export default function PreviewPlayer({
   const src = isDrive ? previewEmbedUrl(file.driveId as string, settings.previewMinimal) : (file.directUrl ?? '');
 
   const wrapRef = useRef<HTMLDivElement>(null);
+  const isCoarsePointer = useRef(
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
+  ).current;
   const dimTimerRef = useRef<number | undefined>(undefined);
   const [theater, setTheater] = useState(settings.defaultTheater);
   const [isFs, setIsFs] = useState(false);
@@ -104,18 +107,30 @@ export default function PreviewPlayer({
   }, [src, reloadTick]);
 
   useEffect(() => {
-    const onFs = () => setIsFs(document.fullscreenElement === wrapRef.current);
+    const onFs = () => setIsFs(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  const toggleFullscreen = useCallback(() => {
+  const toggleFullscreen = useCallback(async () => {
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => undefined);
       return;
     }
-    void wrapRef.current?.requestFullscreen?.().catch(() => undefined);
-  }, []);
+    const el = wrapRef.current;
+    const iframe = el?.querySelector('iframe');
+    try {
+      if (!el?.requestFullscreen) throw new Error('wrapper fullscreen unsupported');
+      await el.requestFullscreen();
+      return;
+    } catch { /* fall through to the iframe itself */ }
+    try {
+      if (!iframe?.requestFullscreen) throw new Error('iframe fullscreen unsupported');
+      await iframe.requestFullscreen();
+      return;
+    } catch { /* fall through to pop-out */ }
+    if (src) window.open(src, '_blank', 'noopener');
+  }, [src]);
 
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -123,10 +138,13 @@ export default function PreviewPlayer({
   const pokeBars = useCallback(() => {
     setBarsHidden(false);
     if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current);
+    // Touch devices: taps land inside the cross-origin iframe and never reach
+    // this wrapper, so auto-hiding would strand the controls. Keep them up.
+    if (isCoarsePointer) return;
     if (loaded && !overflowOpen) {
       dimTimerRef.current = window.setTimeout(() => setBarsHidden(true), 2800);
     }
-  }, [loaded, overflowOpen]);
+  }, [loaded, overflowOpen, isCoarsePointer]);
 
   useEffect(() => {
     pokeBars();
@@ -241,11 +259,14 @@ export default function PreviewPlayer({
       onTouchStart={pokeBars}
       onFocusCapture={pokeBars}
       className={cx(
-        'relative w-full bg-black shadow-2xl shadow-black/50',
+        'relative mx-auto bg-black shadow-2xl shadow-black/50',
         overflowOpen ? 'overflow-visible' : 'overflow-hidden',
-        isFs ? 'h-full' : 'aspect-video',
-        theater && !isFs && 'left-1/2 z-20 w-[100vw] max-w-[1720px] -translate-x-1/2',
-        theater && !isFs ? '' : 'rounded-xl ring-1 ring-white/15',
+        isFs
+          ? 'h-full w-full'
+          : theater
+            ? 'aspect-video left-1/2 z-20 w-[100vw] max-w-[1720px] -translate-x-1/2'
+            : 'aspect-video w-[min(100%,calc((100dvh-7.5rem)*16/9))]',
+        !isFs && !theater ? 'rounded-none ring-1 ring-white/15 sm:rounded-xl' : '',
         lightsOff && !isFs && 'ring-white/30',
       )}
     >
@@ -370,14 +391,14 @@ export default function PreviewPlayer({
           (pointer over the cross-origin iframe never reaches us). */}
       <div
         aria-hidden
-        className="absolute inset-x-0 top-0 z-20 h-8"
+        className="absolute inset-x-0 top-0 z-20 h-8 [@media(pointer:coarse)]:hidden"
         onMouseEnter={pokeBars}
         onMouseMove={pokeBars}
       />
 
       {/* Top bar */}
       <div
-        className={cx('absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-3 py-2.5', barCls)}
+        className={cx('absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-2.5 py-2 sm:px-3 sm:py-2.5', barCls)}
         onMouseEnter={() => { if (dimTimerRef.current) window.clearTimeout(dimTimerRef.current); setBarsHidden(false); }}
         onMouseLeave={pokeBars}
       >
@@ -389,7 +410,7 @@ export default function PreviewPlayer({
           )}
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-white">{prettyTitle(file.name)}</p>
-            <p className="truncate text-xs text-zinc-300">
+            <p className="hidden truncate text-xs text-zinc-300 min-[1000px]:block">
               {isDrive ? 'Google Drive preview · transcoded by Google' : 'Demo stream · native player'}
               {queueLabel ? ` · ${queueLabel}` : ''}
             </p>
@@ -459,7 +480,7 @@ export default function PreviewPlayer({
       </div>
 
       {/* Bottom hint */}
-      <div className={cx('pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-8', barCls)}>
+      <div className={cx('pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-8 [@media(pointer:coarse)]:hidden', barCls)}>
         <p className="text-[11px] leading-snug text-zinc-300">
           {isDrive
             ? 'Audio tracks, subtitles & quality: use the gear menu inside the preview player.'

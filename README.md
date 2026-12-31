@@ -29,7 +29,7 @@ library experience: browsing, search, sorting, file details, up-next, theater/fu
 - Keyboard shortcuts: `F` fullscreen, `T` theater, `R` reload, `←`/`→` previous/next video
 - Media Session metadata + prev/next-track actions (Android lock-screen controls)
 - Loading overlay with progress steps and elapsed timer; recovery actions (reload / open in Drive / open in new tab) appear only if loading takes ~30s
-- Preview URLs carry `autoplay=1`, so playback starts without an extra tap where the browser allows it; wrapper bars auto-hide YouTube-style (top-edge hover / any key brings them back)
+- Preview URLs carry `autoplay=1`, so playback starts without an extra tap where the browser allows it; wrapper bars auto-hide YouTube-style (top-edge hover / any key brings them back). **Mobile**: the player is edge-to-edge in portrait and height-fitted in landscape; on touch devices the bars stay visible (taps land in Drive's player, so auto-hiding would strand them), the top tap-blocker/bottom hint are disabled so Drive's own controls stay uncovered, and fullscreen falls back wrapper → iframe → pop-out (iPhone Safari)
 - Queue position (“3 of 6”), next-video hint, optional idle-dimming of the wrapper bars and optional screen wake-lock
 
 **Around the player**
