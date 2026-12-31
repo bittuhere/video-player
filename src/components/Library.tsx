@@ -1,421 +1,204 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useMemo } from 'react';
 import {
-  AlertTriangle, ChevronRight, Film, FolderOpen, History, KeyRound, LayoutGrid, List,
-  MonitorPlay, Play, RefreshCw, Search, X,
+  Clapperboard,
+  Cpu,
+  Film,
+  KeyRound,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  Subtitles,
+  Zap,
 } from 'lucide-react';
-import { useAppStore } from '../lib/store';
-import type { DriveFileItem, SortKey } from '../lib/drive';
+import { useCinemaStore } from '../store';
 import {
-  getFileMeta, isFolderItem, isVideoItem, listFolder, resolveItem, subtitleExtOf,
-  toPlayable, toSidecar,
-} from '../lib/drive';
-import type { PlayableFile, SidecarSubtitle } from '../lib/types';
-import { FolderCard, VideoCard } from './VideoCard';
-import { cx, formatBytes, formatDuration, prettyTitle, timeAgo } from '../lib/utils';
+  cleanTitle,
+  episodeBadge,
+  formatBytes,
+  loadProgress,
+  type Episode,
+  type Season,
+} from '../types';
 
-interface LibraryProps {
-  onPlay: (file: PlayableFile, siblings: PlayableFile[], sidecars: SidecarSubtitle[]) => void;
-  onOpenSettings: () => void;
-  onOpenDemo: () => void;
-}
+export function Library() {
+  const library = useCinemaStore((s) => s.library);
+  const health = useCinemaStore((s) => s.health);
+  const loading = useCinemaStore((s) => s.loading);
+  const error = useCinemaStore((s) => s.error);
+  const query = useCinemaStore((s) => s.query);
+  const setQuery = useCinemaStore((s) => s.setQuery);
+  const select = useCinemaStore((s) => s.select);
+  const fetchLibrary = useCinemaStore((s) => s.fetchLibrary);
 
-const SORTS: Array<{ key: SortKey; label: string }> = [
-  { key: 'name', label: 'Name A–Z' },
-  { key: 'modified', label: 'Recently modified' },
-  { key: 'size', label: 'Size (largest)' },
-  { key: 'created', label: 'Date added' },
-];
+  const seasons = useMemo(() => {
+    const all = library?.seasons ?? [];
+    const q = query.trim().toLowerCase();
+    if (!q) return all;
+    return all
+      .map((s) => ({
+        ...s,
+        episodes: s.episodes.filter(
+          (e) => e.name.toLowerCase().includes(q) || s.name.toLowerCase().includes(q),
+        ),
+      }))
+      .filter((s) => s.episodes.length > 0);
+  }, [library, query]);
 
-export default function Library({ onPlay, onOpenSettings, onOpenDemo }: LibraryProps) {
-  const settings = useAppStore((s) => s.settings);
-  const progress = useAppStore((s) => s.progress);
-  const setSettings = useAppStore((s) => s.setSettings);
-  const apiKey = settings.apiKey;
-  const rootId = settings.folderId;
-  const hasCreds = Boolean(apiKey || settings.proxyUrl);
-
-  const [stack, setStack] = useState<Array<{ id: string; name: string }>>([{ id: rootId, name: 'Library' }]);
-  const currentId = stack[stack.length - 1]?.id ?? rootId;
-  const [items, setItems] = useState<DriveFileItem[]>([]);
-  const [nextToken, setNextToken] = useState<string | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>(() =>
-    SORTS.some((s) => s.key === settings.librarySort) ? (settings.librarySort as SortKey) : 'name',
-  );
-  const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [reloadTick, setReloadTick] = useState(0);
-  const loadSeq = useRef(0);
-
-  useEffect(() => {
-    const t = setTimeout(() => setSearch(searchInput.trim()), 450);
-    return () => clearTimeout(t);
-  }, [searchInput]);
-
-  // Friendly root folder name.
-  useEffect(() => {
-    if (!hasCreds) return;
-    let live = true;
-    getFileMeta(apiKey, rootId)
-      .then((meta) => { if (live) setStack((s) => s.map((e, i) => (i === 0 ? { ...e, name: meta.name } : e))); })
-      .catch(() => undefined);
-    return () => { live = false; };
-  }, [apiKey, rootId, settings.proxyUrl]);
-
-  useEffect(() => {
-    if (!hasCreds) { setLoading(false); setItems([]); return; }
-    const seq = ++loadSeq.current;
-    const ctrl = new AbortController();
-    setLoading(true);
-    setError(null);
-    listFolder(apiKey, currentId, { search: search || undefined, sort, signal: ctrl.signal })
-      .then((r) => {
-        if (loadSeq.current !== seq) return;
-        setItems(r.files);
-        setNextToken(r.nextPageToken);
-        setLoading(false);
-      })
-      .catch((e: unknown) => {
-        if (ctrl.signal.aborted || loadSeq.current !== seq) return;
-        setError(e instanceof Error ? e.message : String(e));
-        setLoading(false);
-      });
-    return () => ctrl.abort();
-  }, [apiKey, currentId, search, sort, reloadTick, settings.proxyUrl]);
-
-  const loadMore = () => {
-    if (!nextToken || loadingMore || !hasCreds) return;
-    setLoadingMore(true);
-    listFolder(apiKey, currentId, { search: search || undefined, sort, pageToken: nextToken })
-      .then((r) => {
-        setItems((prev) => {
-          const seen = new Set(prev.map((p) => p.id));
-          return [...prev, ...r.files.filter((f) => !seen.has(f.id))];
-        });
-        setNextToken(r.nextPageToken);
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoadingMore(false));
-  };
-
-  const folders = useMemo(() => items.filter(isFolderItem), [items]);
-  const videos = useMemo(() => items.filter((i) => !isFolderItem(i) && isVideoItem(i)), [items]);
-  const subItems = useMemo(() => items.filter((i) => !isFolderItem(i) && subtitleExtOf(i)), [items]);
-
-  const playItem = (item: DriveFileItem) => {
-    const file = toPlayable(item, currentId);
-    const siblings = videos.map((v) => toPlayable(v, currentId));
-    onPlay(file, siblings, subItems.map((s) => toSidecar(s, apiKey)));
-  };
-
-  const openContinue = (file: PlayableFile) => {
-    const basic = () => onPlay(file, [file], []);
-    if (!hasCreds || !file.folderId) { basic(); return; }
-    listFolder(apiKey, file.folderId, { pageSize: 100 })
-      .then((r) => {
-        const vids = r.files.filter((i) => !isFolderItem(i) && isVideoItem(i)).map((i) => toPlayable(i, file.folderId));
-        const subs = r.files.filter((i) => !isFolderItem(i) && subtitleExtOf(i)).map((i) => toSidecar(i, apiKey));
-        onPlay(file, vids.length ? vids : [file], subs);
-      })
-      .catch(basic);
-  };
-
-  const continueEntries = useMemo(
-    () => Object.values(progress).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10),
-    [progress],
-  );
-  const atRoot = stack.length === 1 && !search;
-
-  const openFolder = (item: DriveFileItem) => {
-    const { id } = resolveItem(item);
-    setStack((s) => [...s, { id, name: item.name }]);
-    setSearchInput('');
-    setSearch('');
-  };
+  const resumeItems = useMemo(() => {
+    if (!library) return [];
+    const out: { season: Season; episode: Episode; progress: number }[] = [];
+    for (const season of library.seasons) {
+      for (const episode of season.episodes) {
+        const progress = loadProgress(episode.id);
+        if (progress > 0) out.push({ season, episode, progress });
+      }
+    }
+    return out.slice(0, 8);
+  }, [library]);
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] px-4 pb-16 pt-4 sm:px-6">
-      {/* Header row: breadcrumbs + actions */}
-      <div className="flex flex-wrap items-center gap-2">
-        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-sm" aria-label="Breadcrumb">
-          {stack.map((entry, i) => (
-            <span key={`${entry.id}-${i}`} className="flex shrink-0 items-center gap-1">
-              {i > 0 && <ChevronRight className="h-4 w-4 text-zinc-600" />}
-              <button
-                type="button"
-                onClick={() => setStack((s) => s.slice(0, i + 1))}
-                className={cx(
-                  'max-w-[220px] truncate rounded-lg px-2 py-1 font-medium transition hover:bg-white/10',
-                  i === stack.length - 1 ? 'text-white' : 'text-zinc-400 hover:text-zinc-100',
-                )}
-              >
-                {entry.name}
-              </button>
-            </span>
-          ))}
-        </nav>
-        <button
-          type="button"
-          title="Refresh"
-          onClick={() => setReloadTick((n) => n + 1)}
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 text-zinc-300 ring-1 ring-white/10 transition hover:bg-white/10"
-        >
-          <RefreshCw className={cx('h-4 w-4', loading && 'animate-spin')} />
-        </button>
-      </div>
-
-      {/* Toolbar */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label className="relative min-w-[180px] flex-1 sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-          <input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search this folder by name…"
-            className="h-10 w-full rounded-full bg-zinc-900 pl-9 pr-8 text-sm text-zinc-100 ring-1 ring-white/10 outline-none placeholder:text-zinc-500 focus:ring-rose-500"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => setSearchInput('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </label>
-        <select
-          value={sort}
-          onChange={(e) => { const v = e.target.value as SortKey; setSort(v); setSettings({ librarySort: v }); }}
-          className="h-10 rounded-full bg-zinc-900 px-3 text-sm text-zinc-200 ring-1 ring-white/10 outline-none focus:ring-rose-500"
-          aria-label="Sort"
-        >
-          {SORTS.map((s) => (
-            <option key={s.key} value={s.key}>{s.label}</option>
-          ))}
-        </select>
-        <div className="ml-auto flex overflow-hidden rounded-full ring-1 ring-white/10">
-          <button
-            type="button"
-            aria-label="Grid view"
-            onClick={() => setView('grid')}
-            className={cx('flex h-10 w-10 items-center justify-center transition', view === 'grid' ? 'bg-rose-600 text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800')}
-          >
-            <LayoutGrid className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="List view"
-            onClick={() => setView('list')}
-            className={cx('flex h-10 w-10 items-center justify-center transition', view === 'list' ? 'bg-rose-600 text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800')}
-          >
-            <List className="h-4 w-4" />
-          </button>
+    <div className="library">
+      <section className="hero">
+        <div className="hero-badge">
+          <Zap size={14} /> Instant-start streaming · HEVC 10-bit software decode · ASS subtitles
         </div>
-      </div>
-
-      {!hasCreds && (
-        <div className="mt-6 rounded-3xl bg-zinc-900 p-6 ring-1 ring-white/10 sm:p-8">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-600 text-white">
-              <KeyRound className="h-6 w-6" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold text-white">Add your free Google Drive API key to start streaming</h2>
-              <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-400">
-                This player reads your shared Drive folder with the official Drive API and streams files with HTTP Range —
-                playback starts immediately and only the watched bytes are downloaded. Your key stays in this
-                browser only.
-              </p>
-              <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-zinc-300">
-                <li>Open <span className="text-zinc-100">console.cloud.google.com</span> → create/select a project, enable the <b>Google Drive API</b>.</li>
-                <li>Create an <b>API key</b> and restrict it: API = Drive API, Application = HTTP referrers (add your site domain + <code className="text-rose-300">localhost</code>).</li>
-                <li>Make sure the folder is shared: Drive → right-click folder → Share → <b>Anyone with the link</b> (Viewer).</li>
-                <li>Paste the key in Settings. Done — about 2 minutes, entirely free.</li>
-              </ol>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={onOpenSettings} className="rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500">
-                  Add API key
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenDemo}
-                  className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 hover:bg-white/20"
-                >
-                  <MonitorPlay className="h-4 w-4" /> Try the demo library first
-                </button>
-              </div>
-            </div>
-          </div>
+        <h1>Demon Slayer</h1>
+        <p className="hero-sub">
+          Progressive byte-range playback from Google Drive — press play and the episode starts
+          from the first packets, without downloading the whole file. Hindi audio and English
+          subtitles are selected automatically when available.
+        </p>
+        <div className="hero-features">
+          <span><Cpu size={15} /> Software HEVC (WASM) → H.264 on unsupported devices</span>
+          <span><Clapperboard size={15} /> Native AV1 / H.264 / Opus remux where the browser allows</span>
+          <span><Subtitles size={15} /> Styled ASS rendering (libass via JASSUB)</span>
         </div>
-      )}
+      </section>
 
-      {hasCreds && error && (
-        <div className="mt-6 flex items-start gap-3 rounded-2xl bg-red-950/60 p-4 ring-1 ring-red-500/30">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-red-200">Couldn&apos;t load this folder</p>
-            <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-red-200/80">{error}</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" onClick={() => setReloadTick((n) => n + 1)} className="rounded-full bg-red-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-red-500">
-                Retry
-              </button>
-              <button type="button" onClick={onOpenSettings} className="rounded-full bg-white/10 px-3.5 py-1.5 text-sm font-semibold text-white ring-1 ring-white/20 hover:bg-white/20">
-                Check API key settings
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {atRoot && continueEntries.length > 0 && (
-        <section className="mt-8">
-          <h2 className="flex items-center gap-2 text-base font-bold text-white">
-            <History className="h-5 w-5 text-rose-500" /> Continue watching
-          </h2>
-          <div className="mt-3 flex gap-4 overflow-x-auto pb-2">
-            {continueEntries.map((entry) => {
-              const pct = entry.duration > 0 ? entry.position / entry.duration : 0;
-              return (
-                <button
-                  key={entry.key}
-                  type="button"
-                  onClick={() => openContinue(entry.file)}
-                  className="group w-56 shrink-0 text-left sm:w-64"
-                >
-                  <div className="relative aspect-video overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10 group-hover:ring-rose-500/60">
-                    {entry.file.thumbnail ? (
-                      <img src={entry.file.thumbnail} alt="" className="h-full w-full object-cover" loading="lazy" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center"><Film className="h-10 w-10 text-zinc-700" /></div>
-                    )}
-                    <span className="absolute inset-0 flex items-center justify-center bg-black/0 transition group-hover:bg-black/40">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-rose-600 text-white opacity-0 transition group-hover:opacity-100">
-                        <Play className="ml-0.5 h-5 w-5 fill-current" />
-                      </span>
-                    </span>
-                    <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                      {formatDuration(entry.duration - entry.position)} left
-                    </span>
-                    <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
-                      <div className="h-full bg-rose-500" style={{ width: `${Math.min(100, pct * 100)}%` }} />
-                    </div>
-                  </div>
-                  <p className="mt-2 line-clamp-1 text-sm font-medium text-zinc-100">{prettyTitle(entry.file.name)}</p>
-                  <p className="text-xs text-zinc-500">Watched {timeAgo(entry.updatedAt)} · {formatDuration(entry.position)} / {formatDuration(entry.duration)}</p>
-                </button>
-              );
-            })}
+      {health && !health.driveConfigured && (
+        <section className="notice notice-warn" role="alert">
+          <KeyRound size={20} />
+          <div>
+            <strong>Drive API key not configured on the server.</strong>
+            <p>
+              Set the <code>API_GDRIVE</code> environment variable (GitHub Actions secret on the
+              server job, or a secret on your hosting provider) and restart the server. The key is
+              only ever used server-side to list the folder — playback streams through the Range
+              proxy and never embeds the key in the browser bundle.
+            </p>
           </div>
         </section>
       )}
 
-      {hasCreds && !error && (
-        <p className="mt-6 text-sm text-zinc-500">
-          {videos.length} video{videos.length === 1 ? '' : 's'}
-          <> · {folders.length} folder{folders.length === 1 ? '' : 's'}</>
-          {subItems.length > 0 && <> · {subItems.length} subtitle{subItems.length === 1 ? '' : 's'}</>}
-          {nextToken && <> · more available below</>}
-        </p>
+      <div className="library-toolbar">
+        <label className="search-box">
+          <Search size={17} />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search episodes…"
+            aria-label="Search episodes"
+          />
+        </label>
+        <button className="btn-ghost" onClick={() => void fetchLibrary()} disabled={loading}>
+          <RefreshCw size={15} className={loading ? 'spin' : undefined} /> Refresh
+        </button>
+        <span className="library-count">
+          {library ? `${library.totalEpisodes} episodes` : ''}
+        </span>
+      </div>
+
+      {loading && (
+        <div className="empty-state">
+          <Loader2 className="spin" size={30} />
+          <p>Listing your Drive folder…</p>
+        </div>
       )}
 
-      {loading ? (
-        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {Array.from({ length: 10 }).map((_, i) => (
-            <div key={i}>
-              <div className="aspect-video animate-shimmer rounded-xl bg-zinc-900" />
-              <div className="mt-2 h-3.5 w-4/5 animate-shimmer rounded bg-zinc-900" />
-              <div className="mt-1.5 h-3 w-2/5 animate-shimmer rounded bg-zinc-900" />
-            </div>
-          ))}
+      {!loading && error && (
+        <div className="empty-state">
+          <Film size={34} />
+          <p className="error-text">{error}</p>
+          <button className="btn-primary" onClick={() => void fetchLibrary()}>
+            Try again
+          </button>
         </div>
-      ) : hasCreds && !error ? (
-        <>
-          {folders.length === 0 && videos.length === 0 ? (
-            <div className="mt-16 flex flex-col items-center gap-3 text-center">
-              <FolderOpen className="h-14 w-14 text-zinc-700" />
-              <p className="text-zinc-300">{search ? `No files match “${search}” in this folder.` : 'This folder is empty.'}</p>
-              {search && (
-                <button type="button" onClick={() => setSearchInput('')} className="rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white ring-1 ring-white/15 hover:bg-white/20">
-                  Clear search
-                </button>
-              )}
-            </div>
-          ) : view === 'grid' ? (
-            <motion.div layout className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {folders.map((f, i) => (
-                <motion.div key={f.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.25 }}>
-                  <FolderCard name={f.name} onOpen={() => openFolder(f)} />
-                </motion.div>
-              ))}
-              {videos.map((v, i) => {
-                const pf = toPlayable(v, currentId);
-                const p = progress[pf.key];
-                return (
-                  <motion.div key={v.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min((i + folders.length) * 0.03, 0.45), duration: 0.25 }}>
-                    <VideoCard file={pf} onPlay={() => playItem(v)} progressPct={p && p.duration > 0 ? p.position / p.duration : undefined} />
-                  </motion.div>
-                );
-              })}
-            </motion.div>
-          ) : (
-            <div className="mt-4 divide-y divide-white/5 overflow-hidden rounded-2xl bg-zinc-900/60 ring-1 ring-white/10">
-              {folders.map((f) => (
-                <button key={f.id} type="button" onClick={() => openFolder(f)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/5">
-                  <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-800">
-                    <FolderOpen className="h-5 w-5 text-amber-400" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-zinc-100">{f.name}</span>
-                    <span className="text-xs text-zinc-500">Folder</span>
-                  </span>
-                  <ChevronRight className="h-4 w-4 text-zinc-600" />
-                </button>
-              ))}
-              {videos.map((v) => {
-                const pf = toPlayable(v, currentId);
-                const p = progress[pf.key];
-                return (
-                  <button key={v.id} type="button" onClick={() => playItem(v)} className="group flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/5">
-                    <span className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800">
-                      {pf.thumbnail ? <img src={pf.thumbnail} alt="" className="h-full w-full object-cover" loading="lazy" /> : <Film className="h-5 w-5 text-zinc-500" />}
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition group-hover:opacity-100">
-                        <Play className="h-4 w-4 fill-white text-white" />
-                      </span>
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-zinc-100">{prettyTitle(v.name)}</span>
-                      <span className="text-xs text-zinc-500">
-                        {[pf.durationSec ? formatDuration(pf.durationSec) : null, pf.sizeBytes ? formatBytes(pf.sizeBytes) : null, pf.width && pf.height ? `${pf.width}×${pf.height}` : null].filter(Boolean).join(' · ')}
-                        {p ? ` · ${Math.round((p.position / p.duration) * 100)}% watched` : ''}
-                      </span>
-                    </span>
-                    <ChevronRight className="h-4 w-4 text-zinc-600" />
-                  </button>
-                );
-              })}
-            </div>
-          )}
+      )}
 
-          {nextToken && (
-            <div className="mt-8 flex justify-center">
-              <button
-                type="button"
-                onClick={loadMore}
-                disabled={loadingMore}
-                className="rounded-full bg-rose-600 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
-              >
-                {loadingMore ? 'Loading…' : 'Load more'}
-              </button>
-            </div>
-          )}
-        </>
-      ) : null}
+      {!loading && !error && library && library.totalEpisodes === 0 && (
+        <div className="empty-state">
+          <Film size={34} />
+          <p>No playable videos found in the configured Drive folder.</p>
+        </div>
+      )}
+
+      {resumeItems.length > 0 && (
+        <section className="season-block">
+          <h2>
+            <Play size={18} /> Continue watching
+          </h2>
+          <div className="episode-grid">
+            {resumeItems.map(({ season, episode, progress }) => (
+              <EpisodeCard
+                key={episode.id}
+                season={season}
+                episode={episode}
+                progress={progress}
+                onPlay={() => select(season, episode)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {seasons.map((season) => (
+        <section className="season-block" key={season.id}>
+          <h2>
+            <Clapperboard size={18} /> {season.name}
+            <span className="season-count">{season.episodes.length} episodes</span>
+          </h2>
+          <div className="episode-grid">
+            {season.episodes.map((episode) => (
+              <EpisodeCard
+                key={episode.id}
+                season={season}
+                episode={episode}
+                onPlay={() => select(season, episode)}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
+  );
+}
+
+function EpisodeCard({
+  season,
+  episode,
+  progress,
+  onPlay,
+}: {
+  season: Season;
+  episode: Episode;
+  progress?: number;
+  onPlay: () => void;
+}) {
+  const badge = episodeBadge(episode.name);
+  return (
+    <button className="episode-card" onClick={onPlay} title={`Play ${episode.name}`}>
+      <span className="episode-thumb">
+        <Play size={30} className="thumb-play" />
+        {badge && <span className="episode-badge">{badge}</span>}
+      </span>
+      <span className="episode-meta">
+        <span className="episode-title">{cleanTitle(episode.name)}</span>
+        <span className="episode-sub">
+          {season.name} · {formatBytes(episode.size)}
+          {progress ? ` · resume ${Math.floor(progress / 60)}:${String(Math.floor(progress % 60)).padStart(2, '0')}` : ''}
+        </span>
+      </span>
+    </button>
   );
 }
