@@ -66,10 +66,20 @@ export default function PreviewPlayer({
   const setSettings = useAppStore((s) => s.setSettings);
   const addRecent = useAppStore((s) => s.addRecent);
   const isDrive = file.source === 'drive' && Boolean(file.driveId);
-  const isTouchMode = useRef(
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
-    (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches),
-  ).current;
+  const isTouchMode = useRef((() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    const mq = (q: string) => window.matchMedia(q).matches;
+    if (mq('(pointer: coarse)') || mq('(hover: none)')) return true;
+    // "Desktop site" on a phone reports a fine pointer + hover — catch it via
+    // touch capability + phone signals (touchscreen laptops have big screens).
+    if ((navigator.maxTouchPoints || 0) > 0) {
+      const uaMobile = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true;
+      if (uaMobile) return true;
+      const minScreen = Math.min(window.screen?.width || 9999, window.screen?.height || 9999);
+      if (minScreen <= 560) return true;
+    }
+    return false;
+  })()).current;
   // Auto-hide is a mouse-idle behaviour: it arms only once a real mouse/pen
   // has moved (pointerType mouse/pen). Touch taps never arm it, on any phone
   // browser — so the bars can never vanish and strand themselves.
@@ -126,14 +136,36 @@ export default function PreviewPlayer({
     };
   }, [isTouchMode, isDrive, loaded, src, reloadTick]);
 
+  // On phones/tablets, rotate to landscape automatically in fullscreen
+  // (Chrome Android; iOS Safari has no orientation lock — rotation stays manual).
+  const lockLandscape = useCallback(async () => {
+    if (!isTouchMode) return;
+    try {
+      const o = screen.orientation as unknown as { lock?: (orientation: string) => Promise<void> };
+      await o?.lock?.('landscape');
+    } catch { /* unsupported or refused — best effort */ }
+  }, [isTouchMode]);
+  const unlockOrientation = useCallback(() => {
+    try {
+      const o = screen.orientation as unknown as { unlock?: () => void };
+      o?.unlock?.();
+    } catch { /* noop */ }
+  }, []);
+
   useEffect(() => {
-    const onFs = () => setIsFs(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const fsEl = document.fullscreenElement;
+      setIsFs(Boolean(fsEl));
+      if (fsEl) void lockLandscape();
+      else unlockOrientation();
+    };
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
+  }, [lockLandscape, unlockOrientation]);
 
   const toggleFullscreen = useCallback(async () => {
     if (document.fullscreenElement) {
+      unlockOrientation();
       void document.exitFullscreen().catch(() => undefined);
       return;
     }
@@ -142,15 +174,17 @@ export default function PreviewPlayer({
     try {
       if (!el?.requestFullscreen) throw new Error('wrapper fullscreen unsupported');
       await el.requestFullscreen();
+      await lockLandscape();
       return;
     } catch { /* fall through to the iframe itself */ }
     try {
       if (!iframe?.requestFullscreen) throw new Error('iframe fullscreen unsupported');
       await iframe.requestFullscreen();
+      await lockLandscape();
       return;
     } catch { /* fall through to pop-out */ }
     if (src) window.open(src, '_blank', 'noopener');
-  }, [src]);
+  }, [src, lockLandscape, unlockOrientation]);
 
   const reload = useCallback(() => setReloadTick((n) => n + 1), []);
 
@@ -433,7 +467,7 @@ export default function PreviewPlayer({
           (pointer over the cross-origin iframe never reaches us). */}
       <div
         aria-hidden
-        className="absolute inset-x-0 top-0 z-20 h-8 [@media(pointer:coarse)]:hidden [@media(hover:none)]:hidden"
+        className={cx('absolute inset-x-0 top-0 z-20 h-8', isTouchMode && 'hidden')}
         onMouseEnter={pokeBars}
         onMouseMove={pokeBars}
       />
@@ -451,21 +485,23 @@ export default function PreviewPlayer({
             </IconBtn>
           )}
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-white">{prettyTitle(file.name)}</p>
+            <p className="truncate text-[13px] font-semibold text-white sm:text-sm">{prettyTitle(file.name)}</p>
             <p className="hidden truncate text-xs text-zinc-300 min-[1000px]:block">
               {isDrive ? 'Google Drive preview · transcoded by Google' : 'Demo stream · native player'}
               {queueLabel ? ` · ${queueLabel}` : ''}
             </p>
           </div>
-          <IconBtn title="Previous video (←)" disabled={!prevFile || !onPlayFile} onClick={() => prevFile && onPlayFile?.(prevFile)}>
-            <SkipBack className="h-5 w-5" />
-          </IconBtn>
-          <IconBtn title="Next video (→)" disabled={!nextFile || !onPlayFile} onClick={() => nextFile && onPlayFile?.(nextFile)}>
-            <SkipForward className="h-5 w-5" />
-          </IconBtn>
+          <span className="hidden sm:contents">
+            <IconBtn title="Previous video (←)" disabled={!prevFile || !onPlayFile} onClick={() => prevFile && onPlayFile?.(prevFile)}>
+              <SkipBack className="h-5 w-5" />
+            </IconBtn>
+            <IconBtn title="Next video (→)" disabled={!nextFile || !onPlayFile} onClick={() => nextFile && onPlayFile?.(nextFile)}>
+              <SkipForward className="h-5 w-5" />
+            </IconBtn>
+          </span>
 
-          {/* Inline secondary actions (larger screens) */}
-          <div className="hidden items-center gap-1.5 sm:flex sm:gap-2">
+          {/* Inline secondary actions (larger non-touch screens only) */}
+          <div className={cx('items-center gap-1.5 sm:gap-2', isTouchMode ? 'hidden' : 'hidden sm:flex')}>
             <IconBtn title="Reload preview (R)" onClick={reload}>
               <RefreshCw className="h-5 w-5" />
             </IconBtn>
@@ -482,13 +518,19 @@ export default function PreviewPlayer({
             </IconBtn>
           </div>
 
-          {/* Overflow menu (small screens) */}
-          <div className="relative sm:hidden" data-player-overflow>
+          {/* Overflow menu: small screens, and always on touch devices */}
+          <div className={cx('relative', !isTouchMode && 'sm:hidden')} data-player-overflow>
             <IconBtn title="More player actions" active={overflowOpen} onClick={() => setOverflowOpen((v) => !v)}>
               <MoreVertical className="h-5 w-5" />
             </IconBtn>
             {overflowOpen && (
               <div className="absolute right-0 top-11 z-40 w-60 rounded-2xl bg-zinc-950/95 p-1.5 shadow-2xl ring-1 ring-white/15 backdrop-blur animate-fade-in">
+                <button type="button" disabled={!prevFile || !onPlayFile} className={cx(menuItemCls, (!prevFile || !onPlayFile) && 'opacity-40')} onClick={() => { if (prevFile && onPlayFile) { onPlayFile(prevFile); setOverflowOpen(false); } }}>
+                  <SkipBack className="h-4 w-4 text-rose-400" /> Previous video
+                </button>
+                <button type="button" disabled={!nextFile || !onPlayFile} className={cx(menuItemCls, (!nextFile || !onPlayFile) && 'opacity-40')} onClick={() => { if (nextFile && onPlayFile) { onPlayFile(nextFile); setOverflowOpen(false); } }}>
+                  <SkipForward className="h-4 w-4 text-rose-400" /> Next video
+                </button>
                 <button type="button" className={menuItemCls} onClick={() => { reload(); setOverflowOpen(false); }}>
                   <RefreshCw className="h-4 w-4 text-rose-400" /> Reload preview
                 </button>
@@ -533,7 +575,7 @@ export default function PreviewPlayer({
       )}
 
       {/* Bottom hint */}
-      <div className={cx('pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-8 [@media(pointer:coarse)]:hidden [@media(hover:none)]:hidden', barCls)}>
+      <div className={cx('pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-8', isTouchMode && 'hidden', barCls)}>
         <p className="text-[11px] leading-snug text-zinc-300">
           {isDrive
             ? 'Audio tracks, subtitles & quality: use the gear menu inside the preview player.'
